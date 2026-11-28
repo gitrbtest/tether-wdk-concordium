@@ -1,39 +1,59 @@
 /**
- * What sendTransaction reports once the node has the transaction: success (the hash and the fee), a refusal on chain
- * (TransactionRejectedError, with the hash and the reason), or an outcome that cannot be read. No external services:
- * the fake node takes the signed transaction and reports the outcome given; nothing reaches a real node.
+ * What sendTransaction reports at each step after signing (Tether's rule M4: never lose a transaction). Every send
+ * path (CCD, PLT, CIS-2, sponsored) ends in the same wait for finalization, tested here through sendTransaction.
+ *
+ *   submit ──┬─ node refuses ─────────► the node's error            (nothing sent, so no hash)
+ *            └─ accepted: hash ─► wait ─┬─ node fails / timeout ─► TransactionResultUnknownError (hash, cause)
+ *                                       ├─ no outcome ───────────► TransactionResultUnknownError (hash)
+ *                                       ├─ refused on chain ─────► TransactionRejectedError (hash, reason, fee)
+ *                                       └─ success ─┬─ fee read ─► { hash, fee }
+ *                                                   └─ no fee ───► TransactionResultUnknownError (hash)
+ *
+ * No external services: the fake node takes the signed transaction and reports what each test gives. The finalized
+ * summary has the shape the real node gives (read on testnet: `cost` is a bigint, in microCCD).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as sdk from '@concordium/web-sdk'
-import { TransactionRejectedError } from '../../index.js'
+import { TransactionRejectedError, TransactionResultUnknownError } from '../../index.js'
 import { makeManager, ACCOUNT_PATH } from '../helpers.mjs'
 
 const HASH = '2da89db8f88da3d356f99a75ded52dc2bb550ccee7e147c269cb2415590d41ed'
 const RECIPIENT = '4kJZHvmLwMJjPp58ie7ZZirRkSZL1WLfcKbcrCdBAzweSj9fTU'
 
-/** An account whose node takes any transaction (answering HASH) and then reports this finalized summary. */
-async function accountWithOutcome (summary) {
+/** An account whose node takes the transaction with `submit` and then answers the wait with `wait`. */
+async function accountWithNode ({ submit, wait }) {
   const manager = makeManager()
   const account = await manager.getAccountByPath(ACCOUNT_PATH)
   const sent = []
   account._getClient = async () => ({
     getNextAccountNonce: async () => ({ nonce: sdk.SequenceNumber.create(3n), allFinal: true }),
-    sendTransaction: async (signed) => { sent.push(signed); return sdk.TransactionHash.fromHexString(HASH) },
-    waitForTransactionFinalization: async () => ({ summary })
+    sendTransaction: async (signed) => { sent.push(signed); return submit() },
+    waitForTransactionFinalization: async () => wait()
   })
   return { account, sent, dispose: () => manager.dispose() }
 }
 
+const accepted = () => sdk.TransactionHash.fromHexString(HASH)
+const outcome = (summary) => ({ account: accountWithNode({ submit: accepted, wait: async () => ({ summary }) }) })
+
 const finalized = (transactionType, extra = {}) => ({
   type: sdk.TransactionSummaryType.AccountTransaction,
   transactionType,
-  cost: sdk.CcdAmount.fromMicroCcd(1234n),
+  cost: 1234n,
   ...extra
 })
 
+/** Checks that `promise` rejects with exactly this class and these fields. */
+async function assertRejects (promise, ErrorClass, fields) {
+  let thrown
+  try { await promise } catch (e) { thrown = e }
+  assert.equal(thrown?.constructor, ErrorClass, `expected ${ErrorClass.name}, got ${thrown?.name}: ${thrown?.message}`)
+  for (const [key, value] of Object.entries(fields)) assert.deepEqual(thrown[key], value, key)
+}
+
 test('a transfer that succeeds on chain returns its hash and the fee paid', async () => {
-  const { account, sent, dispose } = await accountWithOutcome(finalized(sdk.TransactionKindString.Transfer))
+  const { account, sent, dispose } = await outcome(finalized(sdk.TransactionKindString.Transfer)).account
   try {
     const result = await account.sendTransaction({ to: RECIPIENT, value: 1500n })
     assert.equal(sent.length, 1, 'sent once, signed')
@@ -43,27 +63,70 @@ test('a transfer that succeeds on chain returns its hash and the fee paid', asyn
   }
 })
 
-test('a transfer refused on chain throws TransactionRejectedError, with the hash and the reason', async () => {
+test('a transfer refused on chain throws TransactionRejectedError, with the hash, the reason and the fee paid', async () => {
   const rejectReason = { tag: sdk.RejectReasonTag.AmountTooLarge }
-  const { account, dispose } = await accountWithOutcome(finalized(sdk.TransactionKindString.Failed, { rejectReason }))
+  const { account, dispose } = await outcome(finalized(sdk.TransactionKindString.Failed, { rejectReason })).account
   try {
-    await assert.rejects(account.sendTransaction({ to: RECIPIENT, value: 10n ** 15n }), (e) => {
-      assert.equal(e.constructor, TransactionRejectedError)
-      assert.equal(e.name, 'TransactionRejectedError')
-      assert.equal(e.hash, HASH)
-      assert.deepEqual(e.rejectReason, { tag: sdk.RejectReasonTag.AmountTooLarge })
-      assert.equal(e.message, `Transaction ${HASH} finalized but was rejected (AmountTooLarge).`)
-      return true
+    await assertRejects(account.sendTransaction({ to: RECIPIENT, value: 10n ** 15n }), TransactionRejectedError, {
+      name: 'TransactionRejectedError',
+      hash: HASH,
+      rejectReason: { tag: sdk.RejectReasonTag.AmountTooLarge },
+      fee: 1234n,
+      message: `Transaction ${HASH} finalized but was rejected (AmountTooLarge).`
     })
   } finally {
     dispose()
   }
 })
 
-test('a finalized outcome that cannot be read is an error naming the transaction', async () => {
-  const { account, dispose } = await accountWithOutcome(undefined)
+test('a transaction the node refuses at submission is the node\'s error: nothing was sent, so there is no hash', async () => {
+  const refused = new sdk.RpcError('Duplicate nonce', 'INVALID_ARGUMENT')
+  const { account, dispose } = await accountWithNode({ submit: async () => { throw refused }, wait: async () => ({}) })
   try {
-    await assert.rejects(account.sendTransaction({ to: RECIPIENT, value: 1n }), new RegExp(`outcome of transaction ${HASH}`))
+    await assert.rejects(account.sendTransaction({ to: RECIPIENT, value: 1n }), (e) => e === refused)
+  } finally {
+    dispose()
+  }
+})
+
+test('after sending, a node failure while waiting keeps the hash: TransactionResultUnknownError', async () => {
+  const unavailable = new sdk.RpcError('Received HTTP status code 502', 'UNAVAILABLE')
+  const { account, dispose } = await accountWithNode({ submit: accepted, wait: async () => { throw unavailable } })
+  try {
+    await assertRejects(account.sendTransaction({ to: RECIPIENT, value: 1n }), TransactionResultUnknownError, {
+      name: 'TransactionResultUnknownError',
+      hash: HASH,
+      cause: unavailable,
+      message: `Transaction ${HASH} was sent, but its outcome could not be read (Received HTTP status code 502). ` +
+        'Check it with getTransactionReceipt before sending again.'
+    })
+  } finally {
+    dispose()
+  }
+})
+
+test('after sending, an answer with no outcome keeps the hash: TransactionResultUnknownError', async () => {
+  const { account, dispose } = await outcome(undefined).account
+  try {
+    await assertRejects(account.sendTransaction({ to: RECIPIENT, value: 1n }), TransactionResultUnknownError, {
+      hash: HASH,
+      cause: undefined,
+      message: `Transaction ${HASH} was sent, but the node's answer has no outcome. ` +
+        'Check it with getTransactionReceipt before sending again.'
+    })
+  } finally {
+    dispose()
+  }
+})
+
+test('a success whose fee cannot be read is not reported as free: TransactionResultUnknownError with the hash', async () => {
+  const { cost, ...noFee } = finalized(sdk.TransactionKindString.Transfer)
+  const { account, dispose } = await outcome(noFee).account
+  try {
+    await assertRejects(account.sendTransaction({ to: RECIPIENT, value: 1n }), TransactionResultUnknownError, {
+      hash: HASH,
+      message: `Transaction ${HASH} succeeded on chain, but its fee could not be read. Do not send it again.`
+    })
   } finally {
     dispose()
   }

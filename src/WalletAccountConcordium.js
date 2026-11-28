@@ -38,12 +38,35 @@ export class TransactionRejectedError extends WdkError {
    *
    * @param {string} hash - The finalized transaction's hash.
    * @param {RejectReason} [reason] - Why the chain refused it, as Concordium's SDK reports it (with its `tag`).
+   * @param {bigint} [fee] - The fee paid, in microCCD, when known.
    */
-  constructor (hash, reason) {
+  constructor (hash, reason, fee) {
     super(`Transaction ${hash} finalized but was rejected (${reason?.tag ?? 'unknown reason'}).`)
     this.name = 'TransactionRejectedError'
     this.hash = hash
     this.rejectReason = reason ?? null
+    this.fee = fee
+  }
+}
+
+/**
+ * The error a transaction is reported with when it was sent, but its result could not be read: the node could not be
+ * asked while waiting for it, its answer had no outcome, or the fee of a successful transaction could not be read.
+ * The transaction may well be on chain: look it up by its hash (`getTransactionReceipt`) before sending it again.
+ */
+export class TransactionResultUnknownError extends WdkError {
+  /**
+   * Creates a new transaction-result-unknown error.
+   *
+   * @param {string} message - The error's message.
+   * @param {Object} options - The error's details.
+   * @param {string} options.hash - The sent transaction's hash.
+   * @param {unknown} [options.cause] - The underlying error, when there is one.
+   */
+  constructor (message, { hash, cause }) {
+    super(message, cause === undefined ? undefined : { cause })
+    this.name = 'TransactionResultUnknownError'
+    this.hash = hash
   }
 }
 
@@ -209,20 +232,35 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return this._sdk.Transaction.signAndFinalize(transaction, this._signer())
   }
 
-  // Waits for a sent transaction to be finalized; a finalized transaction the chain refused is
-  // TransactionRejectedError, so every sending method reports success and failure the same way.
+  // Waits for a sent transaction to be finalized. Every sending method ends here, once the node has accepted the
+  // transaction, so from here on every result and every error carries its hash: a refusal on chain is
+  // TransactionRejectedError, and a result that cannot be read is TransactionResultUnknownError.
   /** @private */
   async _awaitFinalized (hash) {
     const s = this._sdk
-    const client = await this._getClient()
-    const { summary } = await client.waitForTransactionFinalization(hash)
+    const id = hash.toString()
+    let summary
+    try {
+      const client = await this._getClient()
+      ;({ summary } = await client.waitForTransactionFinalization(hash))
+    } catch (cause) {
+      throw new TransactionResultUnknownError(`Transaction ${id} was sent, but its outcome could not be read ` +
+        `(${cause?.message ?? cause}). Check it with getTransactionReceipt before sending again.`, { hash: id, cause })
+    }
     if (!summary) {
-      throw new Error(`Could not read the finalized outcome of transaction ${hash.toString()}.`)
+      throw new TransactionResultUnknownError(`Transaction ${id} was sent, but the node's answer has no outcome. ` +
+        'Check it with getTransactionReceipt before sending again.', { hash: id })
     }
+    // The node reports the fee as `cost`, in microCCD.
+    const fee = typeof summary.cost === 'bigint' ? summary.cost : undefined
     if (s.isRejectTransaction(summary)) {
-      throw new TransactionRejectedError(hash.toString(), s.getTransactionRejectReason(summary))
+      throw new TransactionRejectedError(id, s.getTransactionRejectReason(summary), fee)
     }
-    return { hash: hash.toString(), fee: extractFee({ summary }) }
+    if (fee === undefined) {
+      throw new TransactionResultUnknownError(`Transaction ${id} succeeded on chain, but its fee could not be read. ` +
+        'Do not send it again.', { hash: id })
+    }
+    return { hash: id, fee }
   }
 
   /**
@@ -233,8 +271,10 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @param {Transaction | SignedTransaction} tx - The transfer request, or a signed transaction.
    * @returns {Promise<TransactionResult>} The transaction's hash, and the fee paid, in microCCD.
    * @throws {TransactionRejectedError} If the transaction is finalized but refused on chain (its fee was paid).
-   * @throws {Error} If the finalized outcome cannot be read (the message has the hash).
-   * @throws {Error} If the node refuses the transaction (e.g. a nonce or signature problem), or cannot be asked.
+   * @throws {TransactionResultUnknownError} If the transaction was sent, but its result could not be read (the
+   *   error has the hash: look it up before sending again).
+   * @throws {Error} If the node refuses the transaction, or cannot be asked, before it is sent (nothing is sent; e.g.
+   *   a nonce or signature problem).
    * @throws {DisposalError} If the account has been disposed and the transfer is a request (it needs the key to sign).
    */
   async sendTransaction (tx) {
@@ -271,8 +311,10 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @throws {TransactionRejectedError} If the transfer is finalized but refused on chain (its fee was paid).
    * @throws {WdkError} If a PLT's decimals cannot be determined (nothing is sent).
    * @throws {WdkError} If the CIS-2 dry run fails (nothing is sent; the message has the contract's reason).
-   * @throws {Error} If the token identifier or recipient cannot be read, the node refuses the transfer or cannot be
-   *   asked, or the finalized outcome cannot be read.
+   * @throws {Error} If the token identifier or recipient cannot be read, or the node refuses the transfer or cannot be
+   *   asked before it is sent (nothing is sent).
+   * @throws {TransactionResultUnknownError} If the transaction was sent, but its result could not be read (the
+   *   error has the hash: look it up before sending again).
    * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async transfer ({ token, recipient, amount }) {
@@ -431,8 +473,10 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @param {SponsoredTransactionJSON} fullySignedJson - The transaction, signed by the sender and the sponsor.
    * @returns {Promise<TransactionResult>} The transaction's hash, and the fee, in microCCD.
    * @throws {TransactionRejectedError} If the transaction is finalized but refused on chain (the sponsor paid the fee).
-   * @throws {Error} If the finalized outcome cannot be read (the message has the hash).
-   * @throws {Error} If the node refuses the transaction (e.g. a missing signature), or cannot be asked.
+   * @throws {TransactionResultUnknownError} If the transaction was sent, but its result could not be read (the
+   *   error has the hash: look it up before sending again).
+   * @throws {Error} If the node refuses the transaction, or cannot be asked, before it is sent (nothing is sent; e.g.
+   *   a missing signature).
    */
   async submitSponsored (fullySignedJson) {
     const s = this._sdk
@@ -455,16 +499,4 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     const sponsored = await s.Transaction.sponsor(s.Transaction.signableFromJSON(json), this._signer())
     return s.Transaction.toJSON(sponsored)
   }
-}
-
-/**
- * Returns the fee a finalized transaction cost, from its summary as the node reports it.
- *
- * @param {{ summary?: { cost?: unknown, energyCost?: unknown }, cost?: unknown }} status - The finalized transaction's
- *   status (its fee is read from the summary's cost).
- * @returns {bigint} The fee, in microCCD (0 if the summary has none).
- */
-function extractFee (status) {
-  const cost = status?.summary?.cost ?? status?.cost ?? status?.summary?.energyCost
-  try { return BigInt(cost?.microCcdAmount ?? cost ?? 0n) } catch { return 0n }
 }

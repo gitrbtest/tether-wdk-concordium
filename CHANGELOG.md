@@ -22,6 +22,7 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 
 ### Fixed
 
+- A sent transaction is never lost (Tether's rule M4). Once the node has accepted it, a result that cannot be read throws `TransactionResultUnknownError` (new, extends `WdkError`, with `hash` and `cause`): when the node cannot be asked while waiting for finalization (previously the node's error, without the hash), when its answer has no outcome (previously a plain `Error`), or when a successful transaction's fee cannot be read (previously reported as `fee: 0`). `TransactionRejectedError` also has the `fee` paid.
 - `getTransactionReceipt` returns `null` only when the node does not know the hash; if the node cannot be asked, it throws the node's error. Previously it returned `null` for both, so "unknown" and "node down" looked the same.
 - A CIS-2 quote fails with the error when the transfer cannot be priced; previously it fell back to an execution-only estimate, less than the fee charged (only with an SDK that lacks the pricing helpers).
 - `@tetherto/wdk-wallet` is a version range (`^1.0.0-beta.26`) instead of the exact 1.0.0-beta.23: with WDK Core (which asks for `^1.0.0-beta.15`), an app had two copies of the base package, and its errors failed `instanceof` across them.

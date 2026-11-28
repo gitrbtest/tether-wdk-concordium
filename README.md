@@ -340,8 +340,14 @@ still incur a fee.
 The errors the module throws itself are WDK errors (`WdkError` and its subclasses from `@tetherto/wdk-wallet`): invalid
 input (configuration, identity numbers, account paths) is a `ValueError`; an account without a node connection, a
 `ProviderRequiredError`; a disposed manager or account, a `DisposalError`; `AccountNotCreatedError`,
-`TransactionRejectedError` and `Cis2MetadataError` extend `WdkError`. One exception: if a sent transaction's outcome cannot be read, a plain
-`Error` is thrown, its message with the hash. Errors from the node or from Concordium's SDK come through as they are.
+`TransactionRejectedError`, `TransactionResultUnknownError` and `Cis2MetadataError` extend `WdkError`.
+
+Once a transaction has been sent, every result and every error has its hash: success returns `{ hash, fee }`; a
+refusal on chain is `TransactionRejectedError` (`hash`, `rejectReason` and the `fee` paid); and if the result cannot
+be read (the node cannot be asked while waiting, or its answer is incomplete), `TransactionResultUnknownError`
+(`hash`, `cause`). The transaction may then be on chain: look it up with `getTransactionReceipt(error.hash)` before
+sending it again. An error from a sending method without a hash means nothing was sent (invalid input, or the
+node refused the transaction). Errors from the node or from Concordium's SDK come through as they are.
 
 ## Security
 

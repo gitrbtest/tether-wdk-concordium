@@ -119,11 +119,24 @@ export class AccountNotCreatedError extends WdkError {
  * funds). The transaction was included in a block and its fee was paid.
  */
 export class TransactionRejectedError extends WdkError {
-  constructor(hash: string, reason?: RejectReason);
+  constructor(hash: string, reason?: RejectReason, fee?: bigint);
   /** The finalized transaction's hash. */
   hash: string;
   /** Why the chain refused it, as Concordium's SDK reports it (with its `tag`), or null if not known. */
   rejectReason: RejectReason | null;
+  /** The fee paid, in microCCD, when known. */
+  fee?: bigint;
+}
+
+/**
+ * The error a transaction is reported with when it was sent, but its result could not be read: the node could not be
+ * asked while waiting for it, its answer had no outcome, or the fee of a successful transaction could not be read.
+ * The transaction may well be on chain: look it up by its hash (`getTransactionReceipt`) before sending it again.
+ */
+export class TransactionResultUnknownError extends WdkError {
+  constructor(message: string, options: { hash: string; cause?: unknown });
+  /** The sent transaction's hash. */
+  hash: string;
 }
 
 /**
