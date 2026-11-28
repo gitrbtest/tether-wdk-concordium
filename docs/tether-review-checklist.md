@@ -49,11 +49,9 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
   - a sponsored transfer of a token not held, refused on chain and reported as `TransactionRejectedError`:
     `7d51db47d829d6a4c151f45a822f081e76a5d82c051fbb833500d8e77b0ef258`
 
-  A first run failed once with "Duplicate nonce": Node runs test files in parallel, and two files send from the same
-  test account at the same moment. The live test files run one after another (`--test-concurrency=1`). Two later
-  runs each had one test fail because the node's gateway answered "HTTP status code 502" (`UNAVAILABLE`): a sponsored
-  submission once (nothing was sent) and a read once. The run above is a full run after them.
-  Mainnet: not tested (no mainnet account).
+  The live test files run one after another (`--test-concurrency=1`): they send from the same test account, and two
+  sending at once collide on its nonce ("Duplicate nonce"). Testnet's public node sometimes answers "HTTP status code
+  502" (`UNAVAILABLE`), and a test that meets it fails for that reason alone. Mainnet: not tested (no mainnet account).
 - [ ] **The same flow from the packed Bare entry: fails, no waiver.** `npm run test:bare` stops at step 1, loading the
   module, inside Concordium's SDK: `@concordium/web-sdk` 12.0.2 imports `RpcError` by name from
   `@protobuf-ts/runtime-rpc`, which ships only CommonJS, and Bare gives no named exports from CommonJS. After that, the
