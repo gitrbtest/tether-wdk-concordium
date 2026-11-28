@@ -12,6 +12,11 @@ import { sleep } from '../shared/sleep.js'
 const ATTEMPTS = 3 // network failures and provider server errors are tried this many times in all
 const RETRY_PAUSE_MS = 500 // the pause between tries
 
+/**
+ * Returns the error a cancelled recovery is reported with.
+ *
+ * @returns {IdentityRecoveryError} The error, with concordiumReason 'cancelled'.
+ */
 export function cancelledRecovery () {
   return new IdentityRecoveryError('Recovering the identity was cancelled.', { concordiumReason: 'cancelled' })
 }
@@ -47,7 +52,10 @@ export function recoveryLink (recoveryStart, idRecoveryRequest) {
  * Ask the provider for the identity. Brief network failures and provider server errors (HTTP 5xx) are
  * tried again, up to ATTEMPTS times in all.
  *
- * @param {{ fetch: typeof fetch, url: string, signal?: AbortSignal }} options
+ * @param {Object} options - How to ask.
+ * @param {typeof fetch} options.fetch - The HTTP function.
+ * @param {string} options.url - The provider's recovery link, with the request.
+ * @param {AbortSignal} [options.signal] - Cancels the request.
  * @returns {Promise<object | null>}  the identity as the provider returned it (`{ v, value }`), or null if
  *   the provider has none for these keys (HTTP 404)
  * @throws {IdentityRecoveryError} concordiumReason 'provider-error', 'network' or 'cancelled'

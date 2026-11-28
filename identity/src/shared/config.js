@@ -12,6 +12,10 @@ export const CONCORDIUM_MAINNET_IDENTITY_CONFIG = {
   useMainnetKeyDerivation: true
 }
 
+/**
+ * The identity configuration for Concordium's testnet: testnet key derivation. The wallet adds its provider list
+ * (identityProviders) and its node connection (node).
+ */
 export const CONCORDIUM_TESTNET_IDENTITY_CONFIG = {
   useMainnetKeyDerivation: false
 }

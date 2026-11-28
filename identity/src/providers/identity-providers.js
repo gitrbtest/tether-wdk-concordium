@@ -42,9 +42,12 @@ export default class IdentityProviders {
   #verdicts // provider number → null (matches the chain) or why not; worked out once
 
   /**
-   * @param {object[]} identityProviders - the identity provider list, e.g. the wallet-proxy's /v2/ip_info
-   * @param {{ node?: { providerRecord: () => Promise<object> } }} [options] - the chain to check the list against
-   *   (internal: IdentityManagerConcordium passes its ChainNode)
+   * Creates the provider list, checked when it is created.
+   *
+   * @param {unknown} identityProviders - The identity provider list, e.g. the wallet-proxy's /v2/ip_info (checked here).
+   * @param {Object} [options] - The chain to check the list against.
+   * @param {import('../chain/chain-node.js').default} [options.node] - The node connection (IdentityManagerConcordium passes
+   *   its ChainNode).
    * @throws {ValueError} If the list is missing, empty, or not in that shape (the message names the field).
    */
   constructor (identityProviders, { node } = {}) {
@@ -59,6 +62,11 @@ export default class IdentityProviders {
     return this.#verdicts.get(index) ?? null
   }
 
+  /**
+   * Returns the checked provider list (internal: the manager reads it).
+   *
+   * @returns {import('./provider-list.js').ProviderListEntry[]} The list, as checked by readProviderList.
+   */
   _entries () {
     return this.#entries
   }

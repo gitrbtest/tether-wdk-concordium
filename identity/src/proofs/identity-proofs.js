@@ -24,6 +24,31 @@ const TEXT_CONTEXT = ['ResourceID', 'ContextString', 'ConnectionID']
 const nodeFailed = (e) => new ProofError(`The Concordium node could not be asked: ${e?.message ?? e}`,
   { concordiumReason: 'node', detail: e?.message ?? String(e) })
 
+/** @typedef {import('../providers/identity-providers.js').default} IdentityProviders */
+/** @typedef {import('../chain/chain-node.js').default} ChainNode */
+/** @typedef {import('../shared/held-identities.js').default} HeldIdentities */
+/** @typedef {import('../shared/cryptography.js').ConcordiumKeyDerivation} ConcordiumKeyDerivation */
+/** @typedef {import('../shared/cryptography.js').ConcordiumCryptography} ConcordiumCryptography */
+
+/**
+ * What an IdentityProofs works with.
+ *
+ * @typedef {Object} IdentityProofsCollaborators
+ * @property {ChainNode} node - The wallet's node connection.
+ * @property {() => ConcordiumKeyDerivation | Promise<ConcordiumKeyDerivation>} hdWallet - Returns the key derivation for the wallet's
+ *   seed (throws DisposalError once the seed is disposed).
+ * @property {HeldIdentities} held - The identities held in memory.
+ * @property {'Testnet' | 'Mainnet'} network - The network whose keys are derived.
+ * @property {(options: Object) => Promise<{ credNumber: number, address: string, path: string }[]>} findAccounts - Finds an
+ *   identity's accounts on chain (IdentityManagerConcordium.findAccounts).
+ * @property {IdentityProviders} providers - The identity provider list, checked against the chain.
+ * @property {ConcordiumCryptography} cryptography - The cryptography steps in use (Concordium's SDK, or a plug-in's).
+ */
+
+/**
+ * Proving facts about a held identity: which of its accounts can answer a question, and the proof itself, from the
+ * identity or one of its accounts. Internal: IdentityManagerConcordium.accountsThatCanAnswer and prove use it.
+ */
 export default class IdentityProofs {
   #node
   #hdWallet
@@ -34,9 +59,9 @@ export default class IdentityProofs {
   #providers
 
   /**
-   * @param {{ node: object, hdWallet: () => object, held: object, network: 'Testnet' | 'Mainnet',
-   *   findAccounts: (options: object) => Promise<{ credNumber: number, address: string, path: string }[]>,
-   *   providers: object }} collaborators - `providers`: the identity provider list (IdentityProviders)
+   * Creates a new identity proofs.
+   *
+   * @param {IdentityProofsCollaborators} collaborators - What it works with.
    */
   constructor ({ node, hdWallet, held, network, findAccounts, providers, cryptography }) {
     this.#providers = providers

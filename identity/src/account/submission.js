@@ -14,7 +14,18 @@
 import { AccountCreationError } from '../shared/errors.js'
 import { sleep } from '../shared/sleep.js'
 
+/**
+ * How long to wait for a new account to be final, in milliseconds (5 minutes).
+ *
+ * @type {number}
+ */
 export const DEFAULT_ACCOUNT_TIMEOUT_MS = 5 * 60 * 1000
+
+/**
+ * How often to ask the node about the credential's transaction, in milliseconds.
+ *
+ * @type {number}
+ */
 export const DEFAULT_ACCOUNT_INTERVAL_MS = 2000
 const MAX_FAILURES_IN_A_ROW = 3 // failed status checks tolerated in a row while waiting
 const STATUSES_IN_PROGRESS = ['absent', 'received', 'committed']

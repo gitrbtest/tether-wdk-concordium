@@ -44,11 +44,37 @@ import { bytesToHex } from '@noble/hashes/utils'
 export const UNAVAILABLE = 'unavailable'
 
 /**
+ * A key as a step gives it: hex text, or bytes.
+ *
+ * @typedef {string | Uint8Array} KeyBytes
+ */
+
+/**
+ * The key derivation for a seed: the methods of the SDK's ConcordiumHdWallet the module uses. A plug-in may return its
+ * own object with these methods; each may answer with a promise.
+ *
+ * @typedef {Object} ConcordiumKeyDerivation
+ * @property {(ipIndex: number, identityIndex: number) => KeyBytes | Promise<KeyBytes>} getIdCredSec - The identity's secret.
+ * @property {(ipIndex: number, identityIndex: number) => KeyBytes | Promise<KeyBytes>} getPrfKey - The identity's PRF key.
+ * @property {(ipIndex: number, identityIndex: number) => KeyBytes | Promise<KeyBytes>} getSignatureBlindingRandomness - The
+ *   randomness that blinds the provider's signature.
+ * @property {(ipIndex: number, identityIndex: number, credNumber: number, attributeIndex: number) => KeyBytes | Promise<KeyBytes>}
+ *   getAttributeCommitmentRandomness - The randomness of an attribute's commitment, for one account.
+ * @property {(ipIndex: number, identityIndex: number, credNumber: number) => KeyBytes | Promise<KeyBytes>} getAccountSigningKey - An
+ *   account's signing key.
+ * @property {(ipIndex: number, identityIndex: number, credNumber: number) => KeyBytes | Promise<KeyBytes>} getAccountPublicKey - An
+ *   account's public key.
+ * @property {(ipIndex: number, identityIndex: number, credNumber: number, globalContext: { onChainCommitmentKey: string }) =>
+ *   KeyBytes | Promise<KeyBytes>} getCredentialId - An account's credential id.
+ */
+
+/**
  * The cryptography steps the module uses, each with the name, arguments and result of the Concordium SDK function it
  * stands in for; a step may answer with a promise.
  *
  * @typedef {Object} ConcordiumCryptography
- * @property {(seedHex: string, network: 'Testnet' | 'Mainnet') => unknown} deriveKeys - Key derivation from the seed (ConcordiumHdWallet.fromHex).
+ * @property {(seedHex: string, network: 'Testnet' | 'Mainnet') => ConcordiumKeyDerivation | Promise<ConcordiumKeyDerivation>} deriveKeys -
+ *   Key derivation from the seed (ConcordiumHdWallet.fromHex).
  * @property {(input: unknown) => unknown} createIdentityRequestWithKeys - The identity request.
  * @property {(input: unknown) => unknown} createIdentityRecoveryRequestWithKeys - The recovery request.
  * @property {(input: unknown, expiry: unknown) => unknown} createCredentialPayloadNoSeed - An account's credential, unsigned.

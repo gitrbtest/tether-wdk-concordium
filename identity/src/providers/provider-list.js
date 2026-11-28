@@ -26,6 +26,22 @@
  */
 import { ValueError } from '@tetherto/wdk-wallet'
 
+/**
+ * One provider in the list the wallet passes in: the provider's keys and anonymity revokers, and the addresses it
+ * publishes (in the shape of the wallet-proxy's /v2/ip_info or /v1/ip_info).
+ *
+ * @typedef {import('@concordium/web-sdk').IdentityProvider & { metadata: ProviderMetadata }} ProviderListEntry
+ */
+
+/**
+ * What a provider publishes besides its keys.
+ *
+ * @typedef {Object} ProviderMetadata
+ * @property {string} [issuanceStart] - Its page for verifying a new identity.
+ * @property {string} [recoveryStart] - Its address for recovering an identity.
+ * @property {string} [display] - Its display name, when it publishes one.
+ */
+
 const bad = (message) => new ValueError(`config.identityProviders ${message} (expected the identity provider list, in the shape ` +
   'of the wallet-proxy\'s /v2/ip_info or /v1/ip_info).')
 
@@ -45,8 +61,8 @@ function optionalAddress (entry, key, at) {
 /**
  * Check the list the wallet passed in, and keep a copy (so later changes to the wallet's own array do not affect the
  * package). Throws a clear error naming the first field that is missing or wrong.
- * @param {unknown} list
- * @returns {object[]}
+ * @param {unknown} list - The provider list the wallet passed in (identityProviders).
+ * @returns {ProviderListEntry[]} The package's own copy of the list.
  */
 export function readProviderList (list) {
   if (!Array.isArray(list)) throw bad('is required and must be a list')

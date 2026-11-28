@@ -65,8 +65,8 @@ type. Everything below was checked against the proposal's forks.
   entry itself is there (M1: `exports["."].bare` → `bare.js`, which loads `bare-node-runtime`).
 - [x] **Disposal**: `dispose()` erases the seed and every identity held (`test/unit/1-setup/dispose.test.mjs`), and
   `wdk.dispose()` disposes the manager (`test/unit/9-wdk/wdk-identity.test.mjs`).
-- [ ] **`wdk-review-tests` has run, findings fixed or listed (below); `wdk-review-jsdocs` and `wdk-review-dts` ran on
-  27 Nov and must run again** on the current code (below).
+- [x] **`wdk-review-jsdocs`, `wdk-review-dts` and `wdk-review-tests` have run on this code, their findings fixed where
+  the fix changes no code, and the rest listed with the reason** (below).
 
 ## Documentation
 
@@ -96,12 +96,27 @@ type. Everything below was checked against the proposal's forks.
 
 ## Companion skills (M21)
 
-- **wdk-review-dts**: no violations found (hand-edited declarations; errors and public types exported; no internal
-  types; interfaces and abstract classes are WDK's).
-- **wdk-review-jsdocs**: fixed across `src/`: R3 (86), R4 (14), R12 (8), R21 (4); the public classes
-  (`IdentityManagerConcordium`, `IdentityProtocolConcordium`, the errors) rewritten to R1, R6, R8, R11, R13, R17, R22,
-  R28, R32. Listed, in internal files only: R13 (inline object types, about 30), R22 (inline return objects, about
-  14), R17 (one generic `@throws {Error}`, for a failure inside Concordium's SDK).
+- **wdk-review-dts**: no violations (TD1–TD9). The declarations in `types/` are edited by hand (`build:types` not run);
+  they compile with `tsc --strict`; the public types are exported from `index.js` and `types/`, with the base package's
+  types the API uses (`IdentityReference`, `VerificationStart` …); the errors are exported from both; no internal types
+  are declared (the errors' constructor options stay internal: apps receive the errors, never make them); the
+  interfaces and abstract classes are WDK's. The declarations follow the code's current API: `getProviders` with
+  `kind`, `ProofError.transactionHash`, the `outcome-unknown` reason.
+- **wdk-review-jsdocs**: run twice, the second time on this code. Fixed in the second run (comments only; a tree
+  comparison of each file before and after, comments not being part of the tree, shows the code unchanged): R1 (a
+  description first: 12, the error classes' constructors and the internal classes), R28 (a description on every
+  documented field: 25), missing documentation (about 20: the internal classes, the exported constants and helpers),
+  R21 (2), R23 (the errors' options now list `cause`; the internal classes' collaborators list `cryptography` and
+  `isSigned`), R13 and R25 (named types for the errors' options, the collaborators, the credential's options and result,
+  the provider list's entries; the SDK's types where they exist: `IpInfo`, `ArInfo`, `IdentityObjectV1`,
+  `IdentityProvider`, `CryptographicParameters`), and the key derivation type the declarations have
+  (`ConcordiumKeyDerivation`: the SDK's ConcordiumHdWallet or a plug-in's own object) added to the comments. Fixed in
+  the first run: R3 (86), R4 (14), R12 (8), R21 (4), and the public classes rewritten to R1, R6, R8, R11, R13, R17, R22,
+  R28, R32. Not done, and why:
+  - The internal classes' methods are documented by reference ("See IdentityManagerConcordium.recover"), where the
+    public method has the full documentation; R6 says internal members do not need it.
+  - The cryptography steps are typed loosely on purpose (their inputs and results as `object` or `unknown`): a phone
+    plug-in returns its own objects, not the SDK's classes.
 - **wdk-review-tests**: run on every test file, applied by hand (the tests use Node's test runner, not Jest; the rules
   apply either way). The unit tests of the package's API assert exact values (R1): the exact export lists, the keys a
   seed gives (through the identity request, not the private key derivation), the providers' addresses and lists, the
@@ -128,8 +143,7 @@ type. Everything below was checked against the proposal's forks.
   - **Test data and layout**: the recorded test identity was issued to the public all-"abandon" phrase, so that phrase
     stays (a realistic phrase would need a new identity issued and recorded); live tests run on testnet, not a fork
     (Concordium's chain cannot run on one); the tests are in `test/`, not `tests/`.
-- **To run again** before review: `wdk-review-jsdocs` and `wdk-review-dts` ran on 27 Nov; the code has changed since
-  (`getProviders` with `kind`, `IdentityProviders` made internal, the order of steps in `dispose`).
+- **Run again** after any change to `src/` or `types/`: the results above are for this code.
 
 ## Not part of this list
 

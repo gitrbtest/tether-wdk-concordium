@@ -49,12 +49,21 @@ async function fromNode (read) {
 /** The node's "not found" answer (gRPC status NOT_FOUND): no such account, or no such transaction. */
 export const isNotFound = (e) => e?.code === 'NOT_FOUND' || e?.code === 5
 
+/**
+ * The wallet's Concordium node connection, as the package uses it: the network's cryptographic parameters, accounts,
+ * the chain's record of providers, sending a credential and following a transaction. Internal.
+ */
 export default class ChainNode {
   #client
   #globalContext // read once: the parameters do not change
   #providerRecord // read once per object: the chain's record of providers and anonymity revokers
 
-  /** @param {object} client - the node connection the wallet passed in (checked by requireNode) */
+  /**
+   * Creates a new chain node.
+   *
+   * @param {import('@concordium/web-sdk').ConcordiumGRPCClient} client - The node connection the wallet passed in
+   *   (checked by requireNode).
+   */
   constructor (client) {
     this.#client = client
   }

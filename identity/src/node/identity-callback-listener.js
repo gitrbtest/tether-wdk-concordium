@@ -93,9 +93,9 @@ function requireOptions ({ port, timeoutMs }) {
 /**
  * Start listening for the provider's callback on this machine.
  *
- * @param {object} [options]
+ * @param {Object} [options] - Where to listen, and how long.
  * @param {number} [options.port] - port on 127.0.0.1; 0 picks a free one (default: 0)
- * @param {number} [options.timeoutMs] - stop waiting after this long (default 15 minutes) (default: 900000)
+ * @param {number} [options.timeoutMs] - stop waiting after this long (default: 900000, 15 minutes)
  * @param {AbortSignal} [options.signal] - cancels the wait (e.g. a Cancel button)
  * @returns {Promise<{ redirectUri: string, callback: Promise<string>, close: () => void }>}
  *   `redirectUri` goes to startVerification (as its returnUrl); `callback` resolves with the full address

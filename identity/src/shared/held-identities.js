@@ -6,6 +6,9 @@
 import { IdentityError, IdentityErrorReason } from '@tetherto/wdk-wallet/identity'
 import { providerIdentityLabel } from '../issuance/identity-object.js'
 
+/**
+ * The identities held in memory, as UTF-8 JSON bytes, by provider and identity index. Internal.
+ */
 export default class HeldIdentities {
   /** label "provider/identity" → the identity as UTF-8 JSON bytes. (Underscore: tests check the zeroing.) */
   _bytes = new Map()
@@ -17,6 +20,13 @@ export default class HeldIdentities {
     this._bytes.set(label, new TextEncoder().encode(JSON.stringify(identityObject)))
   }
 
+  /**
+   * Returns whether an identity is held for a provider and identity index.
+   *
+   * @param {number} providerIndex - The provider's index.
+   * @param {number} identityIndex - The identity's index.
+   * @returns {boolean} True if one is held.
+   */
   has (providerIndex, identityIndex) {
     return this._bytes.has(providerIdentityLabel(providerIndex, identityIndex))
   }

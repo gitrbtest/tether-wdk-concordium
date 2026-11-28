@@ -13,5 +13,4 @@
  * (Not named node.js: on Windows, npm scripts that run `node` would open that
  * file instead of starting Node.js.)
  */
-
 export { listenForIdentityCallback } from './src/node/identity-callback-listener.js'

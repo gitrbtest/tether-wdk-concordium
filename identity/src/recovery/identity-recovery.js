@@ -33,6 +33,31 @@ function requireRecoveryAddress (provider) {
   return provider
 }
 
+/** @typedef {import('../providers/identity-providers.js').default} IdentityProviders */
+/** @typedef {import('../chain/chain-node.js').default} ChainNode */
+/** @typedef {import('../shared/held-identities.js').default} HeldIdentities */
+/** @typedef {import('../shared/cryptography.js').ConcordiumKeyDerivation} ConcordiumKeyDerivation */
+/** @typedef {import('../shared/cryptography.js').ConcordiumCryptography} ConcordiumCryptography */
+
+/**
+ * What an IdentityRecovery works with.
+ *
+ * @typedef {Object} IdentityRecoveryCollaborators
+ * @property {IdentityProviders} providers - The identity provider list, checked against the chain.
+ * @property {ChainNode} node - The wallet's node connection.
+ * @property {typeof fetch} fetch - The HTTP function for the providers.
+ * @property {() => ConcordiumKeyDerivation | Promise<ConcordiumKeyDerivation>} hdWallet - Returns the key derivation for the wallet's
+ *   seed (throws DisposalError once the seed is disposed).
+ * @property {HeldIdentities} held - The identities held in memory.
+ * @property {'Testnet' | 'Mainnet'} network - The network whose keys are derived.
+ * @property {typeof isSignedByProvider} [isSigned] - The provider-signature check (default: isSignedByProvider).
+ * @property {ConcordiumCryptography} cryptography - The cryptography steps in use (Concordium's SDK, or a plug-in's).
+ */
+
+/**
+ * Getting identities back from their providers with the seed alone, and finding their accounts on chain.
+ * Internal: IdentityManagerConcordium.recover, recoverIdentity and recoverAll use it.
+ */
 export default class IdentityRecovery {
   #providers
   #node
@@ -44,9 +69,9 @@ export default class IdentityRecovery {
   #cryptography // the cryptography steps in use (src/shared/cryptography.js)
 
   /**
-   * @param {{ providers: object, node: object, fetch: typeof fetch, hdWallet: () => object,
-   *   held: import('../shared/held-identities.js').default }} collaborators
-   *   hdWallet: returns the key derivation for the wallet's seed (throws once the seed is disposed)
+   * Creates a new identity recovery.
+   *
+   * @param {IdentityRecoveryCollaborators} collaborators - What it works with.
    */
   constructor ({ providers, node, fetch, hdWallet, held, network, isSigned = isSignedByProvider, cryptography }) {
     this.#providers = providers

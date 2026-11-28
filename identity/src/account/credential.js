@@ -13,9 +13,59 @@ import { sha256 } from '@noble/hashes/sha256'
 import { bytesToHex } from '@noble/hashes/utils'
 import { asHex, wipe, sdkCryptography } from '../shared/cryptography.js'
 
+/** @typedef {import('@concordium/web-sdk').IdentityProvider} IdentityProvider */
+/** @typedef {import('@concordium/web-sdk').CryptographicParameters} CryptographicParameters */
+/** @typedef {import('../shared/cryptography.js').ConcordiumKeyDerivation} ConcordiumKeyDerivation */
+/** @typedef {import('@concordium/web-sdk').IdentityObjectV1} IdentityObjectV1 */
+/** @typedef {import('@concordium/web-sdk').UnsignedCredentialDeploymentInformation} UnsignedCredentialDeploymentInformation */
+/** @typedef {import('@concordium/web-sdk').TransactionExpiry.Type} TransactionExpiry */
+/** @typedef {import('../shared/cryptography.js').ConcordiumCryptography} ConcordiumCryptography */
+
 /**
- * The address of account number credNumber under an identity, without building the credential (fast):
- * it comes from the credential id, which comes from the seed and the network's commitment key.
+ * What an account's address is worked out from.
+ *
+ * @typedef {Object} AccountAddressOptions
+ * @property {IdentityProvider} provider - The identity's provider (its keys and anonymity revokers).
+ * @property {CryptographicParameters} globalContext - The network's cryptographic parameters.
+ * @property {ConcordiumKeyDerivation} hdWallet - The key derivation for the wallet's seed.
+ * @property {number} identityIndex - The identity's index with the provider.
+ * @property {number} credNumber - The account number under the identity: 0, 1, 2 …
+ */
+
+/**
+ * What an account's credential is built from.
+ *
+ * @typedef {Object} BuildAccountCredentialOptions
+ * @property {IdentityProvider} provider - The identity's provider (its keys and anonymity revokers).
+ * @property {CryptographicParameters} globalContext - The network's cryptographic parameters.
+ * @property {ConcordiumKeyDerivation} hdWallet - The key derivation for the wallet's seed.
+ * @property {IdentityObjectV1} idObject - The identity as the provider issued it (identityObject.value).
+ * @property {number} identityIndex - The identity's index with the provider.
+ * @property {number} credNumber - The account number under the identity: 0, 1, 2 …
+ * @property {string[]} [revealAttributes] - Attribute names to show publicly on the account (default: none).
+ * @property {Date} expiry - The chain ignores the credential if it is not included by then.
+ * @property {ConcordiumCryptography} [cryptography] - The cryptography steps in use (default: Concordium's SDK).
+ */
+
+/**
+ * A signed account credential, ready to send.
+ *
+ * @typedef {Object} AccountCredential
+ * @property {Uint8Array} payload - The signed credential, serialized as a node takes it.
+ * @property {TransactionExpiry} expiry - Its expiry, as the SDK represents it.
+ * @property {UnsignedCredentialDeploymentInformation} credInfo - The credential, readable (keys, policy, proofs; without
+ *   the signature).
+ * @property {string} transactionHash - Its transaction hash (hex), known before it is sent.
+ * @property {string} address - The new account's address.
+ * @property {number} expiryEpochSeconds - Its expiry, in seconds since 1970.
+ */
+
+/**
+ * Returns the address of account number credNumber under an identity, without building the credential (fast): it
+ * comes from the credential id, which comes from the seed and the network's commitment key.
+ *
+ * @param {AccountAddressOptions} options - The identity, the account number, and what the address is worked out from.
+ * @returns {Promise<string>} The account's address.
  */
 export async function accountAddressOf ({ provider, globalContext, hdWallet, identityIndex, credNumber }) {
   const credId = await hdWallet.getCredentialId(provider.ipInfo.ipIdentity, identityIndex, credNumber, globalContext)
@@ -28,22 +78,9 @@ export const ATTRIBUTE_NAMES = Object.keys(sdk.AttributesKeys).filter((name) => 
 /**
  * The signed credential for account number credNumber of an identity.
  *
- * @param {{
- *   provider: { ipInfo: object, arsInfos: object },
- *   globalContext: object,
- *   hdWallet: object,
- *   idObject: object,             the identity as the provider issued it (identityObject.value)
- *   identityIndex: number,
- *   credNumber: number,           the account number under this identity: 0, 1, 2…
- *   revealAttributes?: string[],  attribute names to show publicly on the account (default: none)
- *   expiry: Date,                 the chain ignores the credential if it is not included by then
- *   cryptography: object,               the cryptography steps in use (src/shared/cryptography.js)
- * }} options
- * @returns {Promise<{ payload: Uint8Array, expiry: object, credInfo: object, transactionHash: string, address: string,
- *   expiryEpochSeconds: number }>}
- *   payload is the signed credential, serialized as a node takes it; expiry its expiry (the SDK's TransactionExpiry);
- *   credInfo the credential, readable (keys, policy, proofs; without the signature); transactionHash identifies it on
- *   chain (known before it is sent).
+ * @param {BuildAccountCredentialOptions} options - The identity, the account number, and what the credential is
+ *   built from.
+ * @returns {Promise<AccountCredential>} The signed credential, its bytes, its hash and the new account's address.
  */
 export async function buildAccountCredential ({
   provider, globalContext, hdWallet, idObject, identityIndex, credNumber, revealAttributes = [], expiry, cryptography = sdkCryptography

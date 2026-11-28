@@ -53,6 +53,12 @@ const LABELS = {
   businessNumber: 'business number',
   registrationAuth: 'registration authority'
 }
+/**
+ * Returns an attribute's name in plain words, for a consent screen (e.g. 'dob' → 'date of birth').
+ *
+ * @param {string} name - The attribute's name, as Concordium names it.
+ * @returns {string} Its plain words, or the name itself if it has none.
+ */
 export const attributeLabel = (name) => LABELS[name] ?? name
 
 /** The details only a company's identity (Business ID) holds: the consent screen says "the company's …" for them. */

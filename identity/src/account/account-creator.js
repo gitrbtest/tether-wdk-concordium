@@ -39,6 +39,26 @@ export function readAccountOptions ({
   return { providerIndex, identityIndex, credNumber, revealAttributes: [...new Set(revealAttributes)], timeoutMs, intervalMs, signal }
 }
 
+/** @typedef {import('../providers/identity-providers.js').default} IdentityProviders */
+/** @typedef {import('../chain/chain-node.js').default} ChainNode */
+/** @typedef {import('../shared/cryptography.js').ConcordiumKeyDerivation} ConcordiumKeyDerivation */
+/** @typedef {import('../shared/cryptography.js').ConcordiumCryptography} ConcordiumCryptography */
+
+/**
+ * What an AccountCreator works with.
+ *
+ * @typedef {Object} AccountCreatorCollaborators
+ * @property {IdentityProviders} providers - The identity provider list, checked against the chain.
+ * @property {ChainNode} node - The wallet's node connection.
+ * @property {() => ConcordiumKeyDerivation | Promise<ConcordiumKeyDerivation>} hdWallet - Returns the key derivation for the wallet's
+ *   seed (throws DisposalError once the seed is disposed).
+ * @property {ConcordiumCryptography} cryptography - The cryptography steps in use (Concordium's SDK, or a plug-in's).
+ */
+
+/**
+ * Creates accounts from held identities: the checks made before anything is sent, then the credential built,
+ * signed, sent, and followed until the account is final. Internal: IdentityManagerConcordium.createAccount uses it.
+ */
 export default class AccountCreator {
   #providers
   #node
@@ -46,8 +66,9 @@ export default class AccountCreator {
   #cryptography // the cryptography steps in use (src/shared/cryptography.js)
 
   /**
-   * @param {{ providers: object, node: object, hdWallet: () => object }} collaborators
-   *   hdWallet: returns the key derivation for the wallet's seed (throws once the seed is disposed)
+   * Creates a new account creator.
+   *
+   * @param {AccountCreatorCollaborators} collaborators - What it works with.
    */
   constructor ({ providers, node, hdWallet, cryptography }) {
     this.#providers = providers
@@ -59,7 +80,8 @@ export default class AccountCreator {
   /**
    * Create account `request.credNumber` from `identityObject`. See IdentityManagerConcordium.createAccount.
    * @param {object} identityObject - the issued identity (as held)
-   * @param {ReturnType<typeof readAccountOptions>} request
+   * @param {ReturnType<typeof readAccountOptions>} request - The checked options: the identity, the account number,
+   *   the attributes to reveal, and how long and how often to wait.
    */
   async create (identityObject, request) {
     const { providerIndex, identityIndex, credNumber, revealAttributes, timeoutMs, intervalMs, signal } = request

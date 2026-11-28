@@ -21,11 +21,23 @@ import * as sdk from '@concordium/web-sdk'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils'
 import { asHex, sdkCryptography, canCheckSignatures } from '../shared/cryptography.js'
 
+/** @typedef {import('@concordium/web-sdk').IdentityObjectV1} IdentityObjectV1 */
+/** @typedef {import('@concordium/web-sdk').IpInfo} IpInfo */
+/** @typedef {import('@concordium/web-sdk').ArInfo} ArInfo */
+/** @typedef {import('@concordium/web-sdk').IdentityProvider} IdentityProvider */
+/** @typedef {import('../shared/cryptography.js').ConcordiumKeyDerivation} ConcordiumKeyDerivation */
+/** @typedef {import('@concordium/web-sdk').CryptographicParameters} CryptographicParameters */
+/** @typedef {import('../shared/cryptography.js').ConcordiumCryptography} ConcordiumCryptography */
+
 /**
  * What a proof from the identity is built from: the identity, its provider, and its secrets worked out from the seed (the
  * same as the SDK's createIdentityCommitmentInputWithHdWallet, with the keys from whichever key derivation is in use).
- * @param {{ identity: object, ipInfo: object, arsInfos: object, identityIndex: number, hdWallet: object }} options
- *   identity: the identity's content (identityContent)
+ * @param {Object} options - What the input is built from.
+ * @param {IdentityObjectV1} options.identity - The identity's content (identityContent).
+ * @param {IpInfo} options.ipInfo - The provider's public data.
+ * @param {Record<number, ArInfo>} options.arsInfos - The provider's anonymity revokers.
+ * @param {number} options.identityIndex - The identity's index with the provider.
+ * @param {ConcordiumKeyDerivation} options.hdWallet - The key derivation for the wallet's seed.
  */
 export async function identityCommitmentInput ({ identity, ipInfo, arsInfos, identityIndex, hdWallet }) {
   const ip = ipInfo.ipIdentity
@@ -39,15 +51,18 @@ export async function identityCommitmentInput ({ identity, ipInfo, arsInfos, ide
 }
 
 /**
- * Whether the provider's signature fits the identity.
- * @param {object} options
- * @param {object} options.content - the identity's content (identityContent: preIdentityObject, attributeList, signature)
- * @param {{ ipInfo: object, arsInfos: object }} options.provider - the provider's keys and anonymity revokers
- * @param {number} options.identityIndex
- * @param {object} options.hdWallet - the seed's key derivation
- * @param {object} options.globalContext - the network's cryptographic parameters
- * @param {'Testnet' | 'Mainnet'} options.network
- * @param {object} [options.cryptography] - the cryptography steps in use (default: Concordium's JavaScript SDK)
+ * Returns whether the provider's signature fits the identity.
+ *
+ * @param {Object} options - The identity, its provider, and what the check needs.
+ * @param {IdentityObjectV1} options.content - The identity's content (identityContent: preIdentityObject, attributeList,
+ *   signature).
+ * @param {IdentityProvider} options.provider - The provider's keys and anonymity revokers.
+ * @param {number} options.identityIndex - The identity's index with the provider.
+ * @param {ConcordiumKeyDerivation} options.hdWallet - The key derivation for the wallet's seed.
+ * @param {CryptographicParameters} options.globalContext - The network's cryptographic parameters.
+ * @param {'Testnet' | 'Mainnet'} options.network - The network whose keys are derived.
+ * @param {ConcordiumCryptography} [options.cryptography] - The cryptography steps in use (default: Concordium's JavaScript
+ *   SDK).
  * @returns {Promise<boolean>}  true if genuine; false if the proof does not hold (the signature does not fit: forged,
  *   or changed since issued). Concordium's SDK checks the proof in one step that fails the same way whatever the cause,
  *   so any failure of that step is false: the identity is then refused, never kept (fails safe). With a plug-in that

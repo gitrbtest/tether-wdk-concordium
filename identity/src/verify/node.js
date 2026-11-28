@@ -15,8 +15,8 @@ const PUBLIC_NODES = {
  * A connection to a Concordium node, for requestFor and checkPresentation. Give 'testnet' or 'mainnet' for Concordium's public node,
  * or the address of your own node, e.g. 'https://my-node.example.com:20000' ('http://…' for a node without TLS).
  *
- * @param {'testnet' | 'mainnet' | string} where
- * @returns {object} the node connection (Concordium's ConcordiumGRPCNodeClient)
+ * @param {'testnet' | 'mainnet' | string} where - A network name, or a node's address.
+ * @returns {import('@concordium/web-sdk').ConcordiumGRPCClient} The node connection (Concordium's ConcordiumGRPCNodeClient).
  */
 export function connectToNode (where) {
   const address = PUBLIC_NODES[String(where).toLowerCase()] ?? where

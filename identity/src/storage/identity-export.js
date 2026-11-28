@@ -20,6 +20,11 @@
 import { IdentityStorageError } from '../shared/errors.js'
 
 const FORMAT = 'concordium-wdk-identity'
+/**
+ * The version of the export format this package writes and reads.
+ *
+ * @type {number}
+ */
 export const EXPORT_FORMAT_VERSION = 1
 
 const unreadable = (message) => new IdentityStorageError(message, { concordiumReason: 'unreadable' })
@@ -30,8 +35,11 @@ export const networkLabel = (derivationNetwork) => String(derivationNetwork).toL
 /**
  * The exported identity, as JSON text. NOT ENCRYPTED: it holds the person's details (see the note at the top).
  * @param {string} derivationNetwork - 'Testnet' or 'Mainnet'
- * @param {{ providerIndex: number, identityIndex: number, identityObject: object }} record
- * @returns {string}
+ * @param {Object} record - What is exported.
+ * @param {number} record.providerIndex - The provider's index.
+ * @param {number} record.identityIndex - The identity's index with the provider.
+ * @param {Record<string, unknown>} record.identityObject - The issued identity, as held.
+ * @returns {string} The exported identity, as JSON text.
  */
 export function exportText (derivationNetwork, { providerIndex, identityIndex, identityObject }) {
   return JSON.stringify({

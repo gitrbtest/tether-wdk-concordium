@@ -1,10 +1,67 @@
 import { IdentityError, IdentityErrorReason } from '@tetherto/wdk-wallet/identity'
 
+// The package's errors. Each is a WDK `IdentityError`: its `reason` is WDK's (`IdentityErrorReason`, the same for
+// every chain), and `concordiumReason` says more precisely what happened on Concordium (e.g. 'max-accounts').
+
 /**
- * The package's errors. Each is a WDK `IdentityError`: its `reason` is WDK's (`IdentityErrorReason`, the same for
- * every chain), and `concordiumReason` says more precisely what happened on Concordium (e.g. 'max-accounts').
+ * What an `IdentityIssuanceError` carries besides its message.
+ *
+ * @typedef {Object} IdentityIssuanceErrorInfo
+ * @property {'provider-error' | 'rejected' | 'timeout' | 'cancelled' | 'not-genuine' | 'not-yours'} concordiumReason - What
+ *   happened on Concordium.
+ * @property {string} [code] - The provider's error code, when it gave one.
+ * @property {string} [detail] - What the provider said, when it said anything.
+ * @property {unknown} [cause] - The underlying error, when there is one.
  */
 
+/**
+ * What an `IdentityRecoveryError` carries besides its message.
+ *
+ * @typedef {Object} IdentityRecoveryErrorInfo
+ * @property {'provider-error' | 'not-yours' | 'not-genuine' | 'network' | 'node' | 'cancelled'} concordiumReason - What
+ *   happened on Concordium.
+ * @property {number} [status] - The provider's HTTP status, when it answered.
+ * @property {string} [detail] - What the provider or the node said, when anything.
+ * @property {unknown} [cause] - The underlying error, when there is one.
+ */
+
+/**
+ * What a `ProofError` carries besides its message.
+ *
+ * @typedef {Object} ProofErrorInfo
+ * @property {'invalid-request' | 'unknown-attribute' | 'not-held' | 'identity-expired' | 'provider-not-accepted'
+ *   | 'cannot-prove' | 'node' | 'account-only' | 'identity-only' | 'anchor-not-found' | 'anchor-mismatch' | 'anchor-failed'
+ *   | 'outcome-unknown'} concordiumReason - What happened on Concordium.
+ * @property {string} [detail] - More detail, e.g. the attribute named or the node's words.
+ * @property {string} [transactionHash] - The anchor's transaction hash (hex), once it may be on chain.
+ * @property {unknown} [cause] - The underlying error, when there is one.
+ */
+
+/**
+ * What an `AccountCreationError` carries besides its message.
+ *
+ * @typedef {Object} AccountCreationErrorInfo
+ * @property {'identity-expired' | 'max-accounts' | 'unknown-attribute' | 'rejected' | 'expired' | 'timeout' | 'cancelled'
+ *   | 'outcome-unknown' | 'node'} concordiumReason - What happened on Concordium.
+ * @property {string} [address] - The new account's address, when known.
+ * @property {string} [transactionHash] - The credential's transaction hash (hex), known before it is sent.
+ * @property {string} [detail] - More detail, e.g. the node's words or the unknown attribute's name.
+ * @property {unknown} [cause] - The underlying error, when there is one.
+ */
+
+/**
+ * What an `IdentityStorageError` carries besides its message.
+ *
+ * @typedef {Object} IdentityStorageErrorInfo
+ * @property {'unreadable' | 'not-yours' | 'not-genuine'} concordiumReason - Why the exported identity is not taken back.
+ * @property {unknown} [cause] - The underlying error, when there is one.
+ */
+
+/**
+ * WDK's identity error reasons, by name.
+ *
+ * @type {typeof IdentityErrorReason}
+ */
 const R = IdentityErrorReason
 
 /** WDK's reason for a Concordium reason: `map[concordiumReason]`, or `map['*']`. */
@@ -49,8 +106,10 @@ const IDENTITY_STORAGE_ERROR_REASONS = { '*': R.IDENTITY_NOT_FOUND }
  */
 export class IdentityProviderError extends IdentityError {
   /**
-   * @param {string} message
-   * @param {number} [providerIndex]
+   * Creates a new identity provider error.
+   *
+   * @param {string} message - The error's message.
+   * @param {number} [providerIndex] - The provider's index, when the error is about one provider.
    */
   constructor (message, providerIndex) {
     super(message, { reason: R.PROVIDER_ERROR })
@@ -67,8 +126,10 @@ export class IdentityProviderError extends IdentityError {
  */
 export class IdentityIssuanceError extends IdentityError {
   /**
-   * @param {string} message
-   * @param {{ concordiumReason: 'provider-error' | 'rejected' | 'timeout' | 'cancelled' | 'not-genuine' | 'not-yours', code?: string, detail?: string }} info
+   * Creates a new identity issuance error.
+   *
+   * @param {string} message - The error's message.
+   * @param {IdentityIssuanceErrorInfo} [info] - What happened, and what the provider said.
    */
   constructor (message, { concordiumReason, code, detail, cause } = {}) {
     super(message, { reason: wdkReason(IDENTITY_ISSUANCE_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
@@ -93,8 +154,10 @@ export class IdentityIssuanceError extends IdentityError {
  */
 export class IdentityRecoveryError extends IdentityError {
   /**
-   * @param {string} message
-   * @param {{ concordiumReason: 'provider-error' | 'not-yours' | 'not-genuine' | 'network' | 'node' | 'cancelled', status?: number, detail?: string }} info
+   * Creates a new identity recovery error.
+   *
+   * @param {string} message - The error's message.
+   * @param {IdentityRecoveryErrorInfo} [info] - What happened, and what the provider or the node said.
    */
   constructor (message, { concordiumReason, status, detail, cause } = {}) {
     super(message, { reason: wdkReason(IDENTITY_RECOVERY_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
@@ -116,7 +179,8 @@ export class IdentityRecoveryError extends IdentityError {
  * - provider-not-accepted: the request does not accept identities from this account's provider
  * - cannot-prove: the identity's details do not satisfy the request (e.g. under the age asked for); nothing is
  *   built, so a wallet never produces a false proof
- * - node: the Concordium node could not be asked (`detail` has what it said): recording a question (requestFor),
+ * - node: the Concordium node could not be asked (`detail` has what it said): recording a question (requestFor, before
+ *   the anchor is sent: nothing sent),
  *   checking an answer (checkPresentation), or answering a question (its anchor and the network's parameters are
  *   read from the node). A refused answer is not an error: checkPresentation returns ok: false with the reasons
  * - account-only: the question accepts answers from an account only, not from the identity itself; answer from one
@@ -137,10 +201,10 @@ export class IdentityRecoveryError extends IdentityError {
  */
 export class ProofError extends IdentityError {
   /**
-   * @param {string} message
-   * @param {{ concordiumReason: 'invalid-request' | 'unknown-attribute' | 'not-held' | 'identity-expired' | 'provider-not-accepted'
-   *   | 'cannot-prove' | 'node' | 'account-only' | 'identity-only' | 'anchor-not-found' | 'anchor-mismatch' | 'anchor-failed'
-   *   | 'outcome-unknown', detail?: string, transactionHash?: string }} info
+   * Creates a new proof error.
+   *
+   * @param {string} message - The error's message.
+   * @param {ProofErrorInfo} [info] - What happened, and the anchor's hash when it may be on chain.
    */
   constructor (message, { concordiumReason, detail, transactionHash, cause } = {}) {
     super(message, { reason: wdkReason(PROOF_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
@@ -172,10 +236,10 @@ export class ProofError extends IdentityError {
  */
 export class AccountCreationError extends IdentityError {
   /**
-   * @param {string} message
-   * @param {{ concordiumReason: 'identity-expired' | 'max-accounts' | 'unknown-attribute'
-   *   | 'rejected' | 'expired' | 'timeout' | 'cancelled' | 'outcome-unknown' | 'node',
-   *   address?: string, transactionHash?: string, detail?: string }} info
+   * Creates a new account creation error.
+   *
+   * @param {string} message - The error's message.
+   * @param {AccountCreationErrorInfo} [info] - What happened, the account's address and the credential's hash.
    */
   constructor (message, { concordiumReason, address, transactionHash, detail, cause } = {}) {
     super(message, { reason: wdkReason(ACCOUNT_CREATION_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
@@ -196,8 +260,10 @@ export class AccountCreationError extends IdentityError {
  */
 export class IdentityStorageError extends IdentityError {
   /**
-   * @param {string} message
-   * @param {{ concordiumReason: 'unreadable' | 'not-yours' | 'not-genuine' }} info
+   * Creates a new identity storage error.
+   *
+   * @param {string} message - The error's message.
+   * @param {IdentityStorageErrorInfo} [info] - Why the exported identity is not taken back.
    */
   constructor (message, { concordiumReason, cause } = {}) {
     super(message, { reason: wdkReason(IDENTITY_STORAGE_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
