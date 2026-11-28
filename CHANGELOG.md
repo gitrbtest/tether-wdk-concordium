@@ -7,9 +7,11 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 ### Added
 
 - Package changelog, included in the npm distribution.
+- `WalletAccountReadOnlyConcordium`: a Concordium account that can only read (address, CCD and token balances, fee quotes, transaction receipts, CIS-2 metadata, signature checks) and holds no keys, as Tether's chain modules have (`WalletAccountReadOnlyEvm`). `WalletAccountConcordium` now extends it. Get one from a full account, or for any address: `new WalletAccountReadOnlyConcordium(address, CONCORDIUM_TESTNET_CONFIG)`.
 
 ### Fixed
 
+- `toReadOnlyAccount()` returns a read-only account for the same address (sharing the account's node connection); previously it returned the full account itself, which could still sign and send.
 - `dispose()` now zeroes and drops the seed; previously it remained readable through `manager.seed`. Requesting an account afterwards throws `DisposalError`.
 - Reading `account.keyPair` after disposal no longer throws; it returns the public key with `privateKey: null`.
 - `getAccountByPath` refuses numbers outside Concordium's ranges (an account number above 255; a provider or identity number above 2147483647), and `recoverAccountsForIdentity` refuses a `startIndex` or `maxIndex` above 255. Previously such a path was accepted, and Concordium's SDK silently reduced the number: `0/0/9999` gave account `0/0/15`'s address, with a signing key that is not that account's.

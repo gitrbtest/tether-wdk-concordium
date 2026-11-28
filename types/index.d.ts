@@ -2,8 +2,9 @@
 
 // Type definitions for @concordium/wdk-wallet-concordium
 //
-// Built on the Tether base package: the manager extends WalletManager and the
-// account extends WalletAccountReadOnly / implements IWalletAccount, plus
+// Built on the Tether base package: the manager extends WalletManager, the
+// read-only account extends WalletAccountReadOnly, and the account extends the
+// read-only account and implements IWalletAccount, plus
 // Concordium-specific extras (tokens, sponsored transactions, account recovery).
 
 import WalletManager, {
@@ -107,10 +108,13 @@ export class TransactionRejectedError extends Error {
   rejectReason: unknown | null;
 }
 
-export class WalletAccountConcordium extends WalletAccountReadOnly implements IWalletAccount {
-  get disposed(): boolean;
-  get path(): string;
-  get keyPair(): { publicKey: Uint8Array; privateKey: Uint8Array | null };
+/**
+ * A Concordium account that can only read: no keys, so it cannot sign or send. Get one from a full account
+ * (toReadOnlyAccount, sharing its node connection), or for any address with a configuration such as
+ * CONCORDIUM_TESTNET_CONFIG.
+ */
+export class WalletAccountReadOnlyConcordium extends WalletAccountReadOnly {
+  constructor(address: string, config?: WalletManagerConcordiumConfig);
 
   // ---- reads ----
   getAddress(): Promise<string>;
@@ -120,26 +124,35 @@ export class WalletAccountConcordium extends WalletAccountReadOnly implements IW
   getTransactionReceipt(hash: string): Promise<unknown | null>;
   /** Normalized receipts are unsupported; rejects with NotImplementedError. */
   getTransaction(hash: string): Promise<never>;
-  toReadOnlyAccount(): Promise<WalletAccountReadOnly>;
+  verify(message: string, signature: string): Promise<boolean>;
+  quoteSendTransaction(tx: TransactionRequest): Promise<FeeQuote>;
+
+  // ---- tokens (generic over PLT and CIS-2) ----
+  getTokenBalance(tokenAddress: string): Promise<bigint>;
+  quoteTransfer(options: TransferOptions): Promise<FeeQuote>;
+  /** Resolve a CIS-2 token's off-chain metadata (name/symbol/decimals) via its URL. */
+  getCis2Metadata(tokenAddress: string): Promise<Cis2Metadata>;
+}
+
+export class WalletAccountConcordium extends WalletAccountReadOnlyConcordium implements IWalletAccount {
+  get disposed(): boolean;
+  get path(): string;
+  get keyPair(): { publicKey: Uint8Array; privateKey: Uint8Array | null };
+  /** A read-only account for the same address (no keys), sharing this account's node connection. */
+  toReadOnlyAccount(): Promise<WalletAccountReadOnlyConcordium>;
   dispose(): void;
 
   // ---- messages ----
   sign(message: string): Promise<string>;
-  verify(message: string, signature: string): Promise<boolean>;
 
   // ---- native CCD ----
   /** Sign a native CCD transfer, returning the finalized (unbroadcast) transaction. */
   signTransaction(tx: TransactionRequest): Promise<unknown>;
   /** Send native CCD. Accepts a { to, value } request or an already-signed transaction. */
   sendTransaction(tx: TransactionRequest | unknown): Promise<TransactionResult>;
-  quoteSendTransaction(tx: TransactionRequest): Promise<FeeQuote>;
 
   // ---- tokens (generic over PLT and CIS-2) ----
-  getTokenBalance(tokenAddress: string): Promise<bigint>;
   transfer(options: TransferOptions): Promise<TransactionResult>;
-  quoteTransfer(options: TransferOptions): Promise<FeeQuote>;
-  /** Resolve a CIS-2 token's off-chain metadata (name/symbol/decimals) via its URL. */
-  getCis2Metadata(tokenAddress: string): Promise<Cis2Metadata>;
 
   // ---- sponsored transactions (Concordium extension) ----
   /** SENDER builds the unsigned sponsorable PLT transfer (sets sender metadata + sponsor). */

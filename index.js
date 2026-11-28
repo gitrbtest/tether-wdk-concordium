@@ -16,8 +16,9 @@
 
 import WalletManagerConcordium from './src/WalletManagerConcordium.js';
 import WalletAccountConcordium, { AccountNotCreatedError, TransactionRejectedError } from './src/WalletAccountConcordium.js';
+import WalletAccountReadOnlyConcordium from './src/WalletAccountReadOnlyConcordium.js';
 
 export { CONCORDIUM_MAINNET_CONFIG, CONCORDIUM_TESTNET_CONFIG } from './src/config.js';
 
 export default WalletManagerConcordium;
-export { WalletManagerConcordium, WalletAccountConcordium, AccountNotCreatedError, TransactionRejectedError };
+export { WalletManagerConcordium, WalletAccountConcordium, WalletAccountReadOnlyConcordium, AccountNotCreatedError, TransactionRejectedError };
