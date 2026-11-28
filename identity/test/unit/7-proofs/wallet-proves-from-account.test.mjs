@@ -1,4 +1,4 @@
-// Proofs, piece 2: the wallet answers an anchored question from one of the identity's accounts (credNumber). No
+// Proofs: the wallet answers an anchored question from one of the identity's accounts (credNumber). No
 // network: the identity is the one recorded from testnet, the node is a pretend one that knows the question's anchor
 // and which accounts exist, and each answer is checked here with Concordium's own verifier against the recorded
 // sealed details ("commitments") of that identity's account 0 on chain.
@@ -28,8 +28,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as sdk from '@concordium/web-sdk';
-import { ConcordiumIdentity, ProofError } from '@concordium/wdk-identity-concordium';
-import { walletProxyFetch, globalFixture, testnetConfig, recordedNode, SIGNATURE_NOT_CHECKED } from '../../helpers.mjs';
+import { IdentityManagerConcordium, ProofError } from '@concordium/wdk-identity-concordium';
+import { walletProxyFetch, globalFixture, testnetConfig, recordedNode, IdentityManagerWithoutSignatureCheck, replyWith } from '../../helpers.mjs';
 
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECORDED = { providerIndex: 0, identityIndex: 334563111 };
@@ -72,8 +72,8 @@ async function walletWithIdentity({ anchor, accountsOnChain = [ACCOUNT_0.address
     return recorded.fetch(url, options);
   };
   const node = recordedNode('testnet', { statuses: anchor ? [anchor] : undefined, accountExists: (address) => accountsOnChain.includes(address) });
-  const wallet = new ConcordiumIdentity(PHRASE, testnetConfig({ node }), { fetch, ...(validTo ? SIGNATURE_NOT_CHECKED : {}) });
-  await wallet.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 });
+  const wallet = new (validTo ? IdentityManagerWithoutSignatureCheck : IdentityManagerConcordium)(PHRASE, { ...testnetConfig({ node }), fetch });
+  await wallet.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 });
   return wallet;
 }
 
@@ -86,22 +86,23 @@ function websiteChecks(proof) {
 
 const rejectsWith = (promise, reason, pattern) => assert.rejects(promise, (e) => {
   assert.ok(e instanceof ProofError, `a ProofError, not ${e?.name}: ${e?.message}`);
-  assert.equal(e.reason, reason);
+  assert.equal(e.concordiumReason, reason);
   if (pattern) assert.match(e.message, pattern);
   return true;
 });
-const fromAccount0 = (request) => ({ ...RECORDED, credNumber: 0, request });
+const fromAccount0 = (request) => [RECORDED, request, { credNumber: 0 }];
 
 // Steps 1-7: accepted, tied to this question, naming account 0.
 test('prove from account 0: "over 18": Concordium\'s verifier accepts it, naming account 0, tied to the anchor\'s block', async () => {
   const asked = question();
   const wallet = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  const proof = await wallet.prove(fromAccount0(asked.toJSON()));
+  const proof = await wallet.prove(...fromAccount0(asked.toJSON()));
   const checked = websiteChecks(proof);
   assert.deepEqual(checked.context.requested.map((c) => [c.label, sdk.BlockHash.toHexString(c.context)]), [['BlockHash', ANCHOR_BLOCK]]);
   const [credential] = JSON.parse(JSON.stringify(proof)).verifiableCredential;
-  assert.ok(credential.type.includes('ConcordiumAccountBasedCredential'), 'answered from an account');
-  assert.match(credential.credentialSubject.id, new RegExp(`:cred:${ACCOUNT_0.credId}$`), 'it names account 0 (by its credential id)');
+  assert.deepEqual(credential.type, ['VerifiableCredential', 'ConcordiumVerifiableCredentialV1', 'ConcordiumAccountBasedCredential'],
+    'answered from an account');
+  assert.equal(credential.credentialSubject.id, `did:ccd:testnet:cred:${ACCOUNT_0.credId}`, 'it names account 0 (by its credential id)');
   assert.doesNotMatch(JSON.stringify(proof), /19700101/, 'the date of birth itself is not in the proof');
   wallet.dispose();
 });
@@ -110,7 +111,7 @@ test('prove from account 0: "over 18": Concordium\'s verifier accepts it, naming
 test('prove from account 0: a detail the question asks to show is revealed; the rest stays hidden', async () => {
   const asked = question({ build: (b) => b.addMembership('countryOfResidence', ['DK', 'SE']).revealAttribute('nationality'), providers: [0] });
   const wallet = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  const [claim] = websiteChecks(await wallet.prove(fromAccount0(asked))).subjectClaims;
+  const [claim] = websiteChecks(await wallet.prove(...fromAccount0(asked))).subjectClaims;
   assert.deepEqual(claim.statement.map((s) => s.type), ['AttributeInSet', 'AttributeValue']);
   assert.equal(claim.statement[1].attributeValue, 'DK', 'nationality shown, as asked');
   wallet.dispose();
@@ -120,7 +121,7 @@ test('prove from account 0: a detail the question asks to show is revealed; the 
 test('prove from account 0: a copy of the answer does not pass for another question (another nonce)', async () => {
   const asked = question();
   const wallet = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  const answer = JSON.parse(JSON.stringify(await wallet.prove(fromAccount0(asked))));
+  const answer = JSON.parse(JSON.stringify(await wallet.prove(...fromAccount0(asked))));
   const otherNonce = question({ nonce: 5 }).toJSON().context.given.find((g) => g.label === 'Nonce').context;
   answer.presentationContext.given.find((g) => g.label === 'Nonce').context = otherNonce;
   assert.throws(() => sdk.VerifiablePresentationV1.verify(sdk.VerifiablePresentationV1.fromJSON(answer), globalFixture('testnet').value,
@@ -132,7 +133,7 @@ test('prove from account 0: a copy of the answer does not pass for another quest
 test('prove from account 0: the question can come as WalletConnect delivers it ({ paramsJson })', async () => {
   const asked = question();
   const wallet = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  assert.equal(websiteChecks(await wallet.prove(fromAccount0({ paramsJson: JSON.stringify(asked) }))).subjectClaims.length, 1);
+  assert.equal(websiteChecks(await wallet.prove(...fromAccount0({ paramsJson: JSON.stringify(asked) }))).subjectClaims.length, 1);
   wallet.dispose();
 });
 
@@ -140,23 +141,23 @@ test('prove from account 0: the question can come as WalletConnect delivers it (
 test('prove from account 0: refuses BEFORE building anything when the answer would not be true or acceptable', async () => {
   const wallet = await walletWithIdentity();
   // Born 1970: not "at least 100".
-  await rejectsWith(wallet.prove(fromAccount0(question({ build: (b) => b.addMinimumAge(100) }))), 'cannot-prove', /date of birth/);
+  await rejectsWith(wallet.prove(...fromAccount0(question({ build: (b) => b.addMinimumAge(100) }))), 'cannot-prove', /date of birth/);
   // Lives in DK: not one of GB, DE.
-  await rejectsWith(wallet.prove(fromAccount0(question({ build: (b) => b.addMembership('countryOfResidence', ['GB', 'DE']) }))),
+  await rejectsWith(wallet.prove(...fromAccount0(question({ build: (b) => b.addMembership('countryOfResidence', ['GB', 'DE']) }))),
     'cannot-prove', /country of residence/);
   // Provider 0 is not among those accepted.
-  await rejectsWith(wallet.prove(fromAccount0(question({ providers: [3, 5] }))), 'provider-not-accepted', /not from provider 0/);
+  await rejectsWith(wallet.prove(...fromAccount0(question({ providers: [3, 5] }))), 'provider-not-accepted', /not from provider 0/);
   // The question accepts the identity itself only.
-  await rejectsWith(wallet.prove(fromAccount0(question({ kind: 'addIdentityClaims' }))), 'identity-only', /without a credNumber/);
+  await rejectsWith(wallet.prove(...fromAccount0(question({ kind: 'addIdentityClaims' }))), 'identity-only', /without a credNumber/);
   wallet.dispose();
 });
 
 // Step 3: a company question (Business ID) asked of a person's identity.
 test('prove from account 0: a person\'s identity asked a company question (an LEI) is refused, saying what it lacks', async () => {
   const wallet = await walletWithIdentity();
-  await rejectsWith(wallet.prove(fromAccount0(question({ build: (b) => b.revealAttribute('lei') }))),
+  await rejectsWith(wallet.prove(...fromAccount0(question({ build: (b) => b.revealAttribute('lei') }))),
     'cannot-prove', /The identity has no legal entity identifier \(LEI\), which the website asks about/);
-  await rejectsWith(wallet.prove(fromAccount0(question({ build: (b) => b.addMembership('legalCountry', ['DK']) }))),
+  await rejectsWith(wallet.prove(...fromAccount0(question({ build: (b) => b.addMembership('legalCountry', ['DK']) }))),
     'cannot-prove', /country of registration/);
   wallet.dispose();
 });
@@ -164,34 +165,34 @@ test('prove from account 0: a person\'s identity asked a company question (an LE
 // Steps 1-2: a bad question, or an identity not held.
 test('prove: no identity held for that number: not-held; a bad question: invalid-request; no default numbers', async () => {
   const wallet = await walletWithIdentity();
-  await rejectsWith(wallet.prove({ providerIndex: 0, identityIndex: 7, credNumber: 0, request: question() }), 'not-held');
-  await rejectsWith(wallet.prove(fromAccount0({ challenge: 'xyz', credentialStatements: [] })), 'invalid-request', /version 0/);
-  await assert.rejects(wallet.prove({ request: question() }), /providerIndex is required/);
+  await rejectsWith(wallet.prove({ providerIndex: 0, identityIndex: 7 }, question(), { credNumber: 0 }), 'not-held');
+  await rejectsWith(wallet.prove(...fromAccount0({ challenge: 'xyz', credentialStatements: [] })), 'invalid-request', /version 0/);
+  await assert.rejects(wallet.prove({}, question()), /providerIndex is required/);
   // No default numbers: the wallet says which identity (and which account, if one answers), every time.
-  await assert.rejects(wallet.prove({ providerIndex: 0, credNumber: 0, request: question() }), /identityIndex is required: .*nextIdentityIndex/);
-  await assert.rejects(wallet.prove({ ...RECORDED, credNumber: -1, request: question() }), /credNumber/);
-  await assert.rejects(wallet.accountsThatCanAnswer({ providerIndex: 0, request: question() }), /identityIndex is required/);
+  await assert.rejects(wallet.prove({ providerIndex: 0 }, question(), { credNumber: 0 }), /identityIndex is required: .*nextIdentityIndex/);
+  await assert.rejects(wallet.prove(RECORDED, question(), { credNumber: -1 }), /credNumber/);
+  await assert.rejects(wallet.accountsThatCanAnswer({ providerIndex: 0 }, question()), /identityIndex is required/);
   wallet.dispose();
-  await assert.rejects(wallet.prove(fromAccount0(question())), /disposed/);
+  await assert.rejects(wallet.prove(...fromAccount0(question())), /disposed/);
 });
 
 // Steps 2-4: which accounts can answer (none if the identity cannot, or the question does not accept accounts).
 test('accountsThatCanAnswer: the identity\'s accounts on chain if it can answer from one; none if it cannot', async () => {
   const wallet = await walletWithIdentity();
-  const can = (request) => wallet.accountsThatCanAnswer({ ...RECORDED, request });
+  const can = (request) => wallet.accountsThatCanAnswer(RECORDED, request);
   assert.deepEqual(await can(question()), [{ credNumber: 0, address: ACCOUNT_0.address, path: `0/${RECORDED.identityIndex}/0` }]);
   assert.deepEqual(await can(question({ kind: 'addAccountOrIdentityClaims' })), [{ credNumber: 0, address: ACCOUNT_0.address, path: `0/${RECORDED.identityIndex}/0` }]);
   assert.deepEqual(await can(question({ build: (b) => b.addMinimumAge(100) })), [], 'cannot truly answer');
   assert.deepEqual(await can(question({ providers: [5] })), [], 'provider not accepted');
   assert.deepEqual(await can(question({ kind: 'addIdentityClaims' })), [], 'answers from the identity only');
-  await rejectsWith(wallet.accountsThatCanAnswer({ providerIndex: 0, identityIndex: 7, request: question() }), 'not-held');
+  await rejectsWith(wallet.accountsThatCanAnswer({ providerIndex: 0, identityIndex: 7 }, question()), 'not-held');
   wallet.dispose();
 });
 
 // Step 2: an expired identity.
 test('prove from account 0: an expired identity is refused up front (Concordium reports its credential as Expired; websites refuse it)', async () => {
   const wallet = await walletWithIdentity({ validTo: '202601' }); // valid until the end of January 2026: expired
-  await rejectsWith(wallet.prove(fromAccount0(question())), 'identity-expired', /2026-01.*verify again/);
-  assert.deepEqual(await wallet.accountsThatCanAnswer({ ...RECORDED, request: question() }), []);
+  await rejectsWith(wallet.prove(...fromAccount0(question())), 'identity-expired', /2026-01.*verify again/);
+  assert.deepEqual(await wallet.accountsThatCanAnswer(RECORDED, question()), []);
   wallet.dispose();
 });

@@ -23,10 +23,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as sdk from '@concordium/web-sdk';
 import {
-  ConcordiumIdentity, IdentityIssuanceError, IdentityRecoveryError, IdentityStorageError,
+  IdentityManagerConcordium, IdentityIssuanceError, IdentityRecoveryError, IdentityStorageError,
 } from '@concordium/wdk-identity-concordium';
 import { isSignedByProvider } from '../../../src/issuance/identity-signature.js';
-import { walletProxyFetch, testnetConfig, ipInfoFixture, globalFixture } from '../../helpers.mjs';
+import { walletProxyFetch, testnetConfig, ipInfoFixture, globalFixture, monthEnd, replyWith } from '../../helpers.mjs';
 
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECORDED = { providerIndex: 0, identityIndex: 334563111 };
@@ -47,13 +47,13 @@ function wallet(reply = issued()) {
     if (String(url).includes('/recover')) return { ok: true, status: 200, json: async () => reply.token.identityObject };
     return recorded.fetch(url, options);
   };
-  return new ConcordiumIdentity(PHRASE, testnetConfig(), { fetch });
+  return new IdentityManagerConcordium(PHRASE, { ...testnetConfig(), fetch });
 }
 
 const notHeld = (identity) => assert.rejects(identity.exportIdentity(RECORDED), /No identity is held/, 'never held');
 const notGenuine = (type) => (e) => {
   assert.ok(e instanceof type, `a ${type.name}, not ${e?.name}: ${e?.message}`);
-  assert.equal(e.reason, 'not-genuine');
+  assert.equal(e.concordiumReason, 'not-genuine');
   assert.match(e.message, /signature does not fit/);
   return true;
 };
@@ -61,11 +61,11 @@ const notGenuine = (type) => (e) => {
 // Step 1.
 test('collected: a genuine identity is held; one with a detail changed is refused (not-genuine) and never held', async () => {
   const genuine = wallet();
-  assert.equal((await genuine.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 })).validTo, '202709');
+  assert.deepEqual((await genuine.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 })).validTo, monthEnd('202709'));
   genuine.dispose();
 
   const forged = wallet(changed());
-  await assert.rejects(forged.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 }), notGenuine(IdentityIssuanceError));
+  await assert.rejects(forged.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 }), notGenuine(IdentityIssuanceError));
   await notHeld(forged);
   forged.dispose();
 });
@@ -73,7 +73,7 @@ test('collected: a genuine identity is held; one with a detail changed is refuse
 // Step 2.
 test('recovered: a genuine identity comes back; one with a detail changed is refused (not-genuine) and never held', async () => {
   const genuine = wallet();
-  assert.equal((await genuine.recoverIdentity(RECORDED)).validTo, '202709');
+  assert.deepEqual((await genuine.recoverIdentity(RECORDED)).validTo, monthEnd('202709'));
   genuine.dispose();
 
   const forged = wallet(changed());
@@ -85,12 +85,12 @@ test('recovered: a genuine identity comes back; one with a detail changed is ref
 // Step 3.
 test('imported: the kept text of a genuine identity is held again; with a detail changed, it is refused', async () => {
   const holder = wallet();
-  await holder.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 });
+  await holder.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 });
   const text = await holder.exportIdentity(RECORDED);
   holder.dispose();
 
   const restarted = wallet();
-  assert.equal((await restarted.importIdentity(text)).validTo, '202709');
+  assert.deepEqual((await restarted.importIdentity(text)).validTo, monthEnd('202709'));
   restarted.dispose();
 
   const tampered = wallet();

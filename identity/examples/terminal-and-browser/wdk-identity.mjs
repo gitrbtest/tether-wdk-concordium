@@ -11,8 +11,8 @@
  *
  * Who is who:
  *
- *   THE APP (this script)                  WDK                                CONCORDIUM (this package, /wdk entry)
- *   ─────────────────────                  ───                                ─────────────────────────────────────
+ *   THE APP (this script)                  WDK                                CONCORDIUM (this package)
+ *   ─────────────────────                  ───                                ─────────────────────────
  *   1. registers the wallet and identity ► builds both with its seed
  *   2. startVerification ───────────────────────────────────────────────────► the provider's link
  *      the user verifies in a browser; the provider sends it back to the local listener
@@ -31,8 +31,8 @@
  *   SHOP_ADDRESS, SHOP_SIGNING_KEY         the shop's account and its signing key (hex)
  *   SPONSOR_ADDRESS, SPONSOR_SIGNING_KEY   the sponsor's account and its signing key (hex)
  * By default the shop and the sponsor are accounts 13 and 11 of the public demonstration phrase's test identity, as in
- * the age-check example. Concordium's test provider (0) shows a form with made-up details: keep its date of birth
- * (over 18) and leave "Fail identity" unticked.
+ * the age-check example. Concordium's test provider (0) takes made-up details: press "Fill random test values", check the
+ * date of birth is over 18 (press again if not), leave "Fail identity" unticked, then "Create test identity".
  */
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -42,7 +42,7 @@ import WDK from '@tetherto/wdk';
 import { IdentityError } from '@tetherto/wdk-wallet/identity';
 import WalletManagerConcordium, { CONCORDIUM_TESTNET_CONFIG } from '@concordium/wdk-wallet-concordium';
 import { CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
-import { ConcordiumIdentityManager, ConcordiumIdentityProtocol } from '@concordium/wdk-identity-concordium/wdk';
+import { IdentityManagerConcordium, IdentityProtocolConcordium } from '@concordium/wdk-identity-concordium';
 import { listenForIdentityCallback } from '@concordium/wdk-identity-concordium/node';
 import { requestFor, checkPresentation, connectToNode } from '@concordium/wdk-identity-concordium/verify';
 
@@ -81,8 +81,8 @@ const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, 
 // 1. One seed, given once, to WDK. WDK builds the Concordium wallet and the Concordium identity manager with it.
 const wdk = new WDK(seedPhrase)
   .registerWallet('concordium', WalletManagerConcordium, { ...CONCORDIUM_TESTNET_CONFIG })
-  .registerIdentity('concordium', ConcordiumIdentityManager, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node })
-  .registerIdentityProtocol('concordium', 'concordium-id', ConcordiumIdentityProtocol);
+  .registerIdentity('concordium', IdentityManagerConcordium, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node })
+  .registerIdentityProtocol('concordium', 'concordium-id', IdentityProtocolConcordium);
 const identities = wdk.getIdentity('concordium');
 console.log('1. WDK has the Concordium wallet and identity manager, built with one seed.\n');
 

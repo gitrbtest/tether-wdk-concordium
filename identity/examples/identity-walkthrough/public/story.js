@@ -1,6 +1,9 @@
 // The demo's story: every sentence the page shows about what is happening (approved wording), and the
 // "Show the code" panels. One place to edit the words. Plain functions of the state: no network, no DOM.
 
+/** '202709' (as the walkthrough keeps months) → '2027-09'. */
+const month = (yyyymm) => `${yyyymm.slice(0, 4)}-${yyyymm.slice(4)}`;
+
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // ---- The opening card (Phase 1, and the gap) -------------------------------------------------------------------------------------
@@ -32,7 +35,7 @@ export function openingCard(s) {
 
 const CAPTIONS = {
   'choose-provider': ['Phase 2 · Step 1 of 6', 'Identity providers are the companies that verify a person. The wallet lists the ones Concordium publishes and checks that each one is accepting requests right now.'],
-  verifying: ['Phase 2 · Step 2 of 6', "The wallet builds the identity request from its own seed and opens the provider's page. The person fills in the provider's form there; on testnet, the test provider accepts made-up details."],
+  verifying: ['Phase 2 · Step 2 of 6', "The wallet builds the identity request from its own seed and opens the provider's page. The person fills in the provider's form there; on testnet, the test provider takes made-up details (Fill random test values, then Create test identity)."],
   identity: ['Phase 2 · Step 3 of 6', 'The provider issued the identity. The wallet checked it belongs to this seed, and the package handed it over as text for the wallet to keep in its secure storage. The text is not encrypted: it holds your details. Nothing has gone on the blockchain yet.'],
   account: ['Phase 2 · Step 4 of 6', "An account is created from the identity. The wallet sends proofs, not the identity, and the chain opens the account in seconds: no ID App, no fee. Concordium's own explorer already shows it."],
   receive: ['Phase 1 · Step 5 of 6', 'Now the Phase 1 module takes over: the new account is handed to it by its path, like any WDK account, and receives CCD, a protocol-level token and a CIS-2 token.'],
@@ -107,20 +110,19 @@ export function codeFor(s) {
     case 'start':
     case 'choose-provider':
       return code('Step 1', [
-        "import { IdentityProviders, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';",
+        "import { IdentityManagerConcordium, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';",
         '',
         "const identityProviders = await (await fetch('https://wallet-proxy.testnet.concordium.com/v2/ip_info')).json();   // the wallet fetches the list",
-        'const providers = await new IdentityProviders(identityProviders).list();',
-        `// → ${s.providers ? `${s.providers.length} providers: ${s.providers.map((x) => x.name).join(', ')}` : '[{ index, name, issuanceStart, … }]'}`,
-      ], '@concordium/wdk-identity-concordium · IdentityProviders.list');
+        'const identity = new IdentityManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });',
+        'const providers = await identity.getProviders();   // each checked against the chain\'s record of providers',
+        `// → ${s.providers ? `${s.providers.length} providers: ${s.providers.map((x) => x.name).join(', ')}` : '[{ id, name, kind, … }]'}`,
+      ], '@concordium/wdk-identity-concordium · IdentityManagerConcordium.getProviders');
     case 'verifying':
       return code('Step 2', [
-        'const identity = new ConcordiumIdentity(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders });',
-        '',
-        `const { issuanceUrl } = await identity.createIdentityRequest({ providerIndex: ${p}, identityIndex: ${i}, redirectUri });`,
-        '// open issuanceUrl; the provider sends the browser back to redirectUri with its reply, then:',
-        'const summary = await identity.retrieveIdentity(callbackUrl);   // collects it and checks it belongs to the seed',
-      ], '@concordium/wdk-identity-concordium · ConcordiumIdentity.createIdentityRequest, retrieveIdentity');
+        `const { url, identity: reference } = await identity.startVerification({ provider: '${p}', identityIndex: ${i}, returnUrl });`,
+        '// open url; the provider sends the browser back to returnUrl with its reply, then:',
+        'const summary = await identity.completeVerification(reference, callbackUrl);   // collects it, checks it is the seed\'s',
+      ], '@concordium/wdk-identity-concordium · IdentityManagerConcordium.startVerification, completeVerification');
     case 'identity':
       if (s.storage) {
         const r = s.storage.result;
@@ -129,10 +131,10 @@ export function codeFor(s) {
           `await mySecureStorage.set('concordium-identity', kept);   // where the wallet keeps its seed phrase${s.storage.kept ? ` (${s.storage.kept.characters} characters)` : ''}`,
           '',
           r?.anotherWallet ? '// Another wallet:' : '// Restart wallet:',
-          `const restarted = new ConcordiumIdentity(${r?.anotherWallet ? 'anotherSeedPhrase' : 'seedPhrase'}, config);`,
+          `const restarted = new IdentityManagerConcordium(${r?.anotherWallet ? 'anotherSeedPhrase' : 'seedPhrase'}, config);`,
           "await restarted.importIdentity(await mySecureStorage.get('concordium-identity'));   // checked to be this seed's",
-          ...(r?.outcome === 'imported' ? [`// → { validTo: '${r.validTo}', … }`] : []),
-          ...(r?.outcome === 'refused' ? [`// → throws IdentityStorageError, reason '${r.reason}': not this seed phrase's identity`] : []),
+          ...(r?.outcome === 'imported' ? [`// → { identity, validTo: (the end of ${month(r.validTo)}), … }`] : []),
+          ...(r?.outcome === 'refused' ? [`// → throws IdentityStorageError, concordiumReason '${r.reason}': not this seed phrase's identity`] : []),
         ], '@concordium/wdk-identity-concordium · exportIdentity, importIdentity');
       }
       if (s.identity?.loaded) {
@@ -140,13 +142,13 @@ export function codeFor(s) {
           "const kept = await mySecureStorage.get('concordium-identity');   // what the wallet kept earlier",
           '',
           'const summary = await identity.importIdentity(kept);   // checked to be this seed\'s',
-          `// → { validTo: '${s.identity.validTo}', maxAccounts: ${s.identity.maxAccounts} }`,
+          `// → { identity, validTo: (the end of ${month(s.identity.validTo)}), maxAccounts: ${s.identity.maxAccounts} }`,
         ], '@concordium/wdk-identity-concordium · importIdentity');
       }
       return code('Step 3', [
         `const kept = await identity.exportIdentity({ providerIndex: ${p}, identityIndex: ${i} });`,
         "await mySecureStorage.set('concordium-identity', kept);   // NOT encrypted: keep it where the seed phrase is kept",
-        `// kept: plain text with the person's details (summary: valid to ${s.identity?.validTo ?? '…'})`,
+        `// kept: plain text with the person's details (summary: valid to ${s.identity?.validTo ? month(s.identity.validTo) : '…'})`,
       ], '@concordium/wdk-identity-concordium · exportIdentity');
     case 'account': {
       const path = s.account?.path ?? `${p}/${i}/0`;
@@ -165,10 +167,10 @@ export function codeFor(s) {
         ], '@concordium/wdk-wallet-concordium · getAccountByPath, sendTransaction, transfer');
       }
       return code('Step 4', [
-        `const account = await identity.createAccount({ providerIndex: ${p}, identityIndex: ${i}, credNumber: 0 });`,
+        `const account = await identity.createAccount({ providerIndex: ${p}, identityIndex: ${i} }, { index: 0 });`,
         `// → { address: '${s.account?.address ?? '…'}', path: '${path}', created: ${s.account?.created ?? true} }`,
         '//   sends proofs from the identity (never the identity) and waits until the account is final on chain',
-      ], '@concordium/wdk-identity-concordium · ConcordiumIdentity.createAccount');
+      ], '@concordium/wdk-identity-concordium · IdentityManagerConcordium.createAccount');
     }
     case 'funded': {
       // Each part says whether it has happened (with this run's values) or what it will run when pressed.

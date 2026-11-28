@@ -25,6 +25,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import * as sdk from '@concordium/web-sdk';
 import { ProofError, describeProofRequest, describeProofContext } from '@concordium/wdk-identity-concordium';
 import { requestFor, checkPresentation, connectToNode } from '@concordium/wdk-identity-concordium/verify';
@@ -42,19 +43,22 @@ const AGE_CHECK = { network: 'testnet', website: 'shop.example', purpose: 'age c
 async function askAndAnswer(chain, options = AGE_CHECK, anchoring = SHOP) {
   const question = await requestFor(options, { node: chain, ...anchoring });
   const wallet = await walletWithRecordedIdentity({ node: chain });
-  const answer = JSON.parse(JSON.stringify(await wallet.prove({ ...RECORDED_IDENTITY, request: question })));
+  const answer = JSON.parse(JSON.stringify(await wallet.prove(RECORDED_IDENTITY, question)));
   wallet.dispose();
   return { question, answer };
 }
 
 const check = (chain, answer, question) => checkPresentation(answer, question, { node: chain, network: 'testnet', recordId: 'order-1' });
 const reasonsOf = (result) => result.reasons.map((r) => r.reason);
-const rejectsWith = (promise, reason, pattern) => assert.rejects(promise, (e) => {
+const rejectsWith = (promise, reason, pattern, fields = {}) => assert.rejects(promise, (e) => {
   assert.ok(e instanceof ProofError, `a ProofError, not ${e?.name}: ${e?.message}`);
-  assert.equal(e.reason, reason);
+  assert.equal(e.concordiumReason, reason);
   if (pattern) assert.match(e.message, pattern);
+  for (const [key, value] of Object.entries(fields)) assert.equal(e[key], value, key);
   return true;
 });
+/** The real hash of the anchor the chain was asked to send (refused or not). */
+const hashOf = (transaction) => createHash('sha256').update(sdk.Transaction.serializeBlockItem(transaction)).digest('hex');
 
 // ---- requestFor ---------------------------------------------------------------------------------------------
 
@@ -67,7 +71,7 @@ test('requestFor: the question is recorded on chain by the website, and is what 
   assert.equal(anchor.header.sender.address, SHOP.sender);
   assert.equal(anchor.header.sponsor, undefined, 'no sponsor: the website pays');
   assert.equal(question.type, 'ConcordiumVerificationRequestV1');
-  assert.ok(chain.anchors.has(question.transactionRef), 'the question names the anchor it was recorded in');
+  assert.equal(question.transactionRef, [...chain.anchors.keys()][0], 'the question names the anchor it was recorded in');
   assert.deepEqual(describeProofContext(question), {
     network: 'testnet', website: 'shop.example', purpose: 'age check', connection: question.context.given.find((g) => g.label === 'ConnectionID').context,
     anchor: question.transactionRef,
@@ -83,7 +87,7 @@ test('requestFor: with a sponsor, the sponsor pays the fee: both accounts sign, 
   await requestFor(AGE_CHECK, { node: chain, ...SHOP, sponsor: SPONSOR });
   const [anchor] = chain.sent;
   assert.equal(anchor.header.sponsor.address, SPONSOR.address);
-  assert.ok(anchor.signatures.sender && anchor.signatures.sponsor, 'signed by the website and by the sponsor');
+  assert.deepEqual(Object.keys(anchor.signatures).sort(), ['sender', 'sponsor'], 'signed by the website and by the sponsor');
 });
 
 // Step 1: a fresh nonce each time; answerFrom; connection.
@@ -117,14 +121,30 @@ test('requestFor: bad options are refused before anything is sent', async () => 
   assert.equal(chain.sent.length, 0, 'nothing sent');
 });
 
-// Step 3: refused, rejected on chain, or the node unreachable.
-test('requestFor: an anchor the node refuses or the chain rejects is anchor-failed; an unreachable node is node', async () => {
+// Step 3: refused (nothing sent), rejected on chain (sent: the hash is named), or sending failed without saying
+// whether it arrived (the hash is named).
+test('requestFor: refused is anchor-failed without a hash; rejected on chain is anchor-failed with its hash; a failed send is outcome-unknown with its hash', async () => {
   const refused = Object.assign(new Error('insufficient funds for the transaction fee'), { name: 'RpcError', code: 'INVALID_ARGUMENT' });
-  await rejectsWith(requestFor(AGE_CHECK, { node: pretendChain({ refuse: refused }), ...SHOP }), 'anchor-failed', /insufficient funds/);
-  await rejectsWith(requestFor(AGE_CHECK, { node: pretendChain({ reject: 'InsufficientBalanceForSponsor' }), ...SHOP, sponsor: SPONSOR }),
-    'anchor-failed', /rejected on chain \(InsufficientBalanceForSponsor\)/);
+  await rejectsWith(requestFor(AGE_CHECK, { node: pretendChain({ refuse: refused }), ...SHOP }), 'anchor-failed', /insufficient funds/,
+    { transactionHash: undefined });
+  const rejecting = pretendChain({ reject: 'InsufficientBalanceForSponsor' });
+  await assert.rejects(requestFor(AGE_CHECK, { node: rejecting, ...SHOP, sponsor: SPONSOR }), (e) => {
+    assert.equal(e.concordiumReason, 'anchor-failed');
+    assert.equal(e.transactionHash, hashOf(rejecting.sent[0]));
+    assert.equal(e.message, `The anchor (${e.transactionHash}) was rejected on chain (InsufficientBalanceForSponsor).`);
+    return true;
+  });
   const down = Object.assign(new Error('connection refused'), { name: 'RpcError', code: 'UNAVAILABLE' });
-  await rejectsWith(requestFor(AGE_CHECK, { node: pretendChain({ refuse: down }), ...SHOP }), 'node', /connection refused/);
+  const unreachable = pretendChain({ refuse: down });
+  await assert.rejects(requestFor(AGE_CHECK, { node: unreachable, ...SHOP }), (e) => {
+    assert.equal(e.concordiumReason, 'outcome-unknown');
+    assert.equal(e.transactionHash, hashOf(unreachable.attempted[0]));
+    assert.equal(e.message, `Sending the anchor (${e.transactionHash}) failed (connection refused); it may still have ` +
+      'reached the node. Look it up before recording the question again.');
+    return true;
+  });
+  const noNonce = { ...pretendChain(), getNextAccountNonce: async () => { throw down } };
+  await rejectsWith(requestFor(AGE_CHECK, { node: noNonce, ...SHOP }), 'node', /could not be asked to record/, { transactionHash: undefined });
 });
 
 // Step 3: the node's wait drops out (e.g. an HTTP 502) while the anchor becomes final anyway.
@@ -135,9 +155,14 @@ test("requestFor: when the node's wait drops out, it asks for the anchor's statu
   assert.equal(chain.sent.length, 1, 'one anchor sent, not two');
   assert.equal(question.transactionRef, [...chain.anchors.keys()][0], 'the question names the anchor sent');
 
-  // Never final within the time: node, saying the anchor may still become final.
+  // Never final within the time: outcome-unknown, naming the anchor, saying it may still become final.
   const pending = pretendChain({ waitDrops: dropped, anchorStatus: () => ({ status: 'committed', outcomes: {} }) });
-  await rejectsWith(requestFor(AGE_CHECK, { node: pending, ...SHOP, timeoutMs: 50 }), 'node', /502.*may still become final/s);
+  await assert.rejects(requestFor(AGE_CHECK, { node: pending, ...SHOP, timeoutMs: 50 }), (e) => {
+    assert.equal(e.concordiumReason, 'outcome-unknown');
+    assert.equal(e.transactionHash, hashOf(pending.sent[0]));
+    assert.match(e.message, /502.*may still become final/s);
+    return true;
+  });
   // Final but rejected on chain: anchor-failed, as with the node's own wait.
   await rejectsWith(requestFor(AGE_CHECK, { node: pretendChain({ waitDrops: dropped, reject: 'OutOfEnergy' }), ...SHOP }),
     'anchor-failed', /rejected on chain \(OutOfEnergy\)/);
@@ -178,7 +203,7 @@ test('checkPresentation: an answer to another question with the same statements 
   const second = await requestFor(AGE_CHECK, { node: chain, ...SHOP });
   const result = await check(chain, first.answer, second);
   assert.equal(result.ok, false);
-  assert.ok(reasonsOf(result).includes('context-mismatch'));
+  assert.deepEqual(reasonsOf(result), ['context-mismatch']);
 });
 
 // Steps 8a-8b: each part of "is it for our question?".
@@ -198,7 +223,7 @@ test('checkPresentation: an answer that proves something easier, or comes from e
   for (const [bad, reason] of cases) {
     const result = await check(chain, bad, question);
     assert.equal(result.ok, false, reason);
-    assert.ok(reasonsOf(result).includes(reason), `${reason}: got ${reasonsOf(result)}`);
+    assert.deepEqual(reasonsOf(result), [reason], reason);
   }
 });
 
@@ -305,10 +330,10 @@ test('an account question, answered from account 0: the website learns which acc
   const question = await requestFor(FROM_ACCOUNT, { node: chain, ...SHOP });
   assert.equal(describeProofRequest(question)[0].answerFrom, 'account');
   const wallet = await walletWithRecordedIdentity({ node: chain });
-  const answer = JSON.parse(JSON.stringify(await wallet.prove({ ...RECORDED_IDENTITY, request: question, credNumber: 0 })));
+  const answer = JSON.parse(JSON.stringify(await wallet.prove(RECORDED_IDENTITY, question, { credNumber: 0 })));
   wallet.dispose();
   const result = await check(chain, answer, question);
-  assert.ok(result.ok, JSON.stringify(result.reasons));
+  assert.equal(result.ok, true, JSON.stringify(result.reasons));
   const [from] = result.credentials;
   assert.deepEqual([from.from, from.account, from.issuer], ['account', recordedAccount0().address, 0]);
   assert.deepEqual(result.revealed, { firstName: 'John', lastName: 'Doe' });
@@ -319,10 +344,10 @@ test('an account question answered from the identity, or an identity question an
   const chain = pretendChain();
   const wallet = await walletWithRecordedIdentity({ node: chain });
   const accountQuestion = await requestFor(FROM_ACCOUNT, { node: chain, ...SHOP });
-  await rejectsWith(wallet.prove({ ...RECORDED_IDENTITY, request: accountQuestion }), 'account-only', /pass its credNumber/);
+  await rejectsWith(wallet.prove(RECORDED_IDENTITY, accountQuestion), 'account-only', /pass its credNumber/);
   const identityQuestion = await requestFor(AGE_CHECK, { node: chain, ...SHOP });
-  await rejectsWith(wallet.prove({ ...RECORDED_IDENTITY, request: identityQuestion, credNumber: 0 }), 'identity-only', /without a credNumber/);
-  await assert.rejects(wallet.prove({ ...RECORDED_IDENTITY, request: accountQuestion, credNumber: -1 }), /credNumber/);
+  await rejectsWith(wallet.prove(RECORDED_IDENTITY, identityQuestion, { credNumber: 0 }), 'identity-only', /without a credNumber/);
+  await assert.rejects(wallet.prove(RECORDED_IDENTITY, accountQuestion, { credNumber: -1 }), /credNumber/);
   wallet.dispose();
 });
 
@@ -331,10 +356,10 @@ test('a question accepting identity or account, answered from account 0', async 
   const chain = pretendChain();
   const question = await requestFor({ ...FROM_ACCOUNT, answerFrom: 'either' }, { node: chain, ...SHOP });
   const wallet = await walletWithRecordedIdentity({ node: chain });
-  const answer = JSON.parse(JSON.stringify(await wallet.prove({ ...RECORDED_IDENTITY, request: question, credNumber: 0 })));
+  const answer = JSON.parse(JSON.stringify(await wallet.prove(RECORDED_IDENTITY, question, { credNumber: 0 })));
   wallet.dispose();
   const result = await check(chain, answer, question);
-  assert.ok(result.ok, JSON.stringify(result.reasons));
+  assert.equal(result.ok, true, JSON.stringify(result.reasons));
   assert.equal(result.credentials[0].account, recordedAccount0().address);
 });
 
@@ -346,13 +371,13 @@ test('checkPresentation: the same questions in another order of letters or list:
   // A different list is still a different question.
   const other = structuredClone(question);
   other.subjectClaims[0].statements[0].set = ['SE', 'DK'];
-  assert.ok(reasonsOf(await check(chain, answer, other)).includes('statements-mismatch'));
+  assert.deepEqual(reasonsOf(await check(chain, answer, other)), ['statements-mismatch']);
 });
 
 // The website's node connection, used in steps 3 and 8.
 test('connectToNode: Concordium\'s public node by network name, or your own node\'s address', () => {
   for (const where of ['testnet', 'mainnet', 'https://my-node.example.com:20000', 'http://localhost:20000']) {
-    assert.equal(typeof connectToNode(where).getAccountInfo, 'function', where);
+    assert.equal(connectToNode(where).constructor.name, 'ConcordiumGRPCNodeClient', where);
   }
   for (const bad of ['', 'devnet', 'ftp://node:1', undefined]) assert.throws(() => connectToNode(bad), /testnet/);
 });

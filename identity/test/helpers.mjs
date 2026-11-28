@@ -4,8 +4,9 @@
  * contact a service.
  */
 import { readFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import * as sdk from '@concordium/web-sdk';
+import IdentityManagerConcordium from '../index.js';
 
 const readFixture = (file) => JSON.parse(readFileSync(new URL(`./fixtures/${file}`, import.meta.url), 'utf8'));
 
@@ -84,10 +85,12 @@ export function recordedAccount0() {
  * of a genuine identity on purpose (an expiry date, a country, the number of accounts) to try what happens next: the
  * real check would rightly refuse such an identity at the door. Tests of the check itself never use it.
  */
-export const SIGNATURE_NOT_CHECKED = { _signatureCheck: () => true };
+export class IdentityManagerWithoutSignatureCheck extends IdentityManagerConcordium {
+  async _isSignedByProvider() { return true; }
+}
 
 export async function walletWithRecordedIdentity({ details, node } = {}) {
-  const { ConcordiumIdentity } = await import('@concordium/wdk-identity-concordium');
+  const { IdentityManagerConcordium } = await import('@concordium/wdk-identity-concordium');
   const recorded = walletProxyFetch('testnet');
   const fetch = async (url, options) => {
     if (url !== RECORDED_CODE_URI) return recorded.fetch(url, options);
@@ -95,8 +98,9 @@ export async function walletWithRecordedIdentity({ details, node } = {}) {
     Object.assign(issued.token.identityObject.value.attributeList.chosenAttributes, details);
     return { ok: true, status: 200, json: async () => issued };
   };
-  const wallet = new ConcordiumIdentity(RECORDED_PHRASE, testnetConfig(node ? { node } : {}), { fetch, ...(details ? SIGNATURE_NOT_CHECKED : {}) });
-  await wallet.waitForIdentity(RECORDED_CODE_URI, { ...RECORDED_IDENTITY, intervalMs: 1 });
+  const Manager = details ? IdentityManagerWithoutSignatureCheck : IdentityManagerConcordium;
+  const wallet = new Manager(RECORDED_PHRASE, { ...testnetConfig(node ? { node } : {}), fetch });
+  await wallet.completeVerification(RECORDED_IDENTITY, replyWith(RECORDED_CODE_URI), { intervalMs: 1 });
   return wallet;
 }
 
@@ -106,7 +110,8 @@ export async function walletWithRecordedIdentity({ details, node } = {}) {
 export const ANCHOR_BLOCK = 'b7'.repeat(32);
 
 /**
- * A pretend chain: the node for the website and for the wallet. Every registerData sent is kept as an anchor (final
+ * A pretend chain: the node for the website and for the wallet. Every registerData sent is kept as an anchor, under
+ * its real transaction hash, as a node answers (final
  * in block ANCHOR_BLOCK, unless `reject` names a reject reason); `anchorStatus` can replace what it says about any
  * anchor; `waitDrops` (an error) makes the wait for an anchor to be final fail, as when the node's stream drops out.
  * The providers' keys are the recorded testnet ones; account 0 of the recorded identity is on it.
@@ -115,12 +120,14 @@ export function pretendChain({ reject, refuse, anchorStatus, waitDrops, now = ne
   const providers = ipInfoFixture('testnet');
   const account0 = recordedAccount0();
   const chain = {
-    sent: [], anchors: new Map(),
+    sent: [], attempted: [], anchors: new Map(),
     async getNextAccountNonce() { return { nonce: sdk.SequenceNumber.create(7) }; },
     async sendTransaction(transaction) {
+      chain.attempted.push(transaction); // what it was asked to send, refused or not
       if (refuse) throw refuse;
       chain.sent.push(transaction);
-      const hash = randomBytes(32).toString('hex');
+      // The chain's hash of a transaction: sha256 of the whole block item, as sent.
+      const hash = createHash('sha256').update(sdk.Transaction.serializeBlockItem(transaction)).digest('hex');
       chain.anchors.set(hash, Buffer.from(transaction.payload.data.data).toString('hex'));
       return sdk.TransactionHash.fromHexString(hash);
     },
@@ -267,3 +274,22 @@ export async function liveTestnetConfig(overrides = {}) {
   const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
   return { ...config, identityProviders: await response.json(), node, ...overrides };
 }
+
+// ─── Identity summaries, as the identity manager gives them (WDK's IdentitySummary, plus maxAccounts) ───────────
+
+/** '202609' (YYYYMM, as Concordium identities give months) → the first moment of that month (UTC). */
+export const monthStart = (yyyymm) => new Date(Date.UTC(Number(yyyymm.slice(0, 4)), Number(yyyymm.slice(4, 6)) - 1, 1));
+
+/** '202709' → the last moment of that month (UTC): an identity is valid to the end of its validTo month. */
+export const monthEnd = (yyyymm) => new Date(Date.UTC(Number(yyyymm.slice(0, 4)), Number(yyyymm.slice(4, 6)), 1) - 1);
+
+/** The summary the identity manager gives for an identity `{ providerIndex, identityIndex }`. */
+export function identitySummary({ providerIndex, identityIndex }, { createdAt, validTo, maxAccounts }) {
+  return {
+    identity: { providerIndex, identityIndex }, provider: String(providerIndex),
+    createdAt: monthStart(createdAt), validTo: monthEnd(validTo), maxAccounts,
+  };
+}
+
+/** The address a provider sends the browser back to with a `code_uri` in its reply (what completeVerification reads). */
+export const replyWith = (codeUri, returnUrl = 'https://wallet.example/return') => `${returnUrl}#code_uri=${encodeURIComponent(codeUri)}`;

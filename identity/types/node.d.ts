@@ -9,10 +9,10 @@ export interface ListenForIdentityCallbackOptions {
 }
 
 export interface IdentityCallbackListener {
-  /** The return address to pass to createIdentityRequest: http://127.0.0.1:<port>/identity-callback/<secret>. */
+  /** The return address to pass to startVerification (as its returnUrl): http://127.0.0.1:<port>/identity-callback/<secret>. */
   readonly redirectUri: string;
   /**
-   * Resolves with the full address the browser arrived at (pass it to retrieveIdentity).
+   * Resolves with the full address the browser arrived at (pass it to completeVerification).
    * Rejects with IdentityIssuanceError reason 'timeout' or 'cancelled'.
    */
   readonly callback: Promise<string>;

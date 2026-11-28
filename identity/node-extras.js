@@ -14,4 +14,4 @@
  * file instead of starting Node.js.)
  */
 
-export { listenForIdentityCallback } from './src/node/identity-callback-listener.js';
+export { listenForIdentityCallback } from './src/node/identity-callback-listener.js'

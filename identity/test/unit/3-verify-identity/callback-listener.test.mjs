@@ -4,10 +4,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { parseIdentityCallback } from '../../../src/issuance/identity-callback.js';
 import { createServer, request as httpRequest } from 'node:http';
 import { listenForIdentityCallback } from '@concordium/wdk-identity-concordium/node';
 import {
-  ConcordiumIdentity,
+  IdentityManagerConcordium,
   IdentityIssuanceError,
   CONCORDIUM_TESTNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
@@ -47,7 +48,7 @@ function rawRequest(url, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-const isReason = (reason) => (e) => e instanceof IdentityIssuanceError && e.reason === reason;
+const isReason = (reason) => (e) => e instanceof IdentityIssuanceError && e.concordiumReason === reason;
 
 test('the return address is on 127.0.0.1, at a random secret path, different for each listener', local, async () => {
   const first = await listenForIdentityCallback();
@@ -61,17 +62,17 @@ test('the return address is on 127.0.0.1, at a random secret path, different for
   }
 });
 
-test('the full address, including the part after #, arrives as the callback, and retrieveIdentity can read it', local, async () => {
+test('the full address, including the part after #, arrives as the callback, and completeVerification can read it', local, async () => {
   const listener = await listenForIdentityCallback();
   const arrival = `${listener.redirectUri}#code_uri=${encodeURIComponent(CODE_URI)}`;
   const posted = await browserArrivesAt(arrival);
   assert.equal(posted.status, 204);
   assert.equal(await listener.callback, arrival);
 
-  const identity = new ConcordiumIdentity(
+  const identity = new IdentityManagerConcordium(
     'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
     testnetConfig());
-  assert.deepEqual(identity.parseIdentityCallback(await listener.callback), { codeUri: CODE_URI });
+  assert.deepEqual(parseIdentityCallback(await listener.callback), { codeUri: CODE_URI });
   identity.dispose();
 });
 
@@ -88,7 +89,8 @@ test('the page is not cached, sends no referrer, and runs only its own script', 
     const page = await fetch(listener.redirectUri);
     assert.equal(page.headers.get('cache-control'), 'no-store');
     assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
-    assert.match(page.headers.get('content-security-policy'), /default-src 'none'.*connect-src 'self'/);
+    assert.equal(page.headers.get('content-security-policy'),
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'");
     assert.match(await page.text(), /method: 'POST'.*body: location\.href/s);
   } finally {
     listener.close();

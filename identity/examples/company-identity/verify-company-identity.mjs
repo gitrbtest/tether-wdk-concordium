@@ -19,7 +19,7 @@
  *   CHECK_ONLY       set to 1 to stop as soon as the company verification page has opened (no waiting)
  */
 import {
-  ConcordiumIdentity, IdentityProviders, IdentityIssuanceError, CONCORDIUM_TESTNET_IDENTITY_CONFIG,
+  IdentityManagerConcordium, IdentityIssuanceError, CONCORDIUM_TESTNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
 import { listenForIdentityCallback } from '@concordium/wdk-identity-concordium/node';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
@@ -34,7 +34,7 @@ const folder = process.env.IDENTITY_FOLDER || './demo-identities';
 // The /v2 list: it includes the company providers (the /v1 list leaves them out).
 const identityProviders = await (await fetch('https://wallet-proxy.testnet.concordium.com/v2/ip_info')).json();
 const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
-const identity = new ConcordiumIdentity(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
+const identity = new IdentityManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
 const cancel = new AbortController();
 process.once('SIGINT', () => cancel.abort()); // Ctrl+C cancels the wait
 
@@ -51,26 +51,24 @@ async function pageOpens(url) {
 
 try {
   // 1. Which provider: a Business ID one. The package says which ones issue company identities.
-  const companies = (await new IdentityProviders(identityProviders).list()).filter((p) => p.kind === 'company');
-  const providerIndex = process.env.PROVIDER_INDEX !== undefined ? Number(process.env.PROVIDER_INDEX) : companies[0]?.index;
-  const provider = companies.find((p) => p.index === providerIndex);
+  const companies = (await identity.getProviders()).filter((p) => p.kind === 'company');
+  const providerIndex = process.env.PROVIDER_INDEX !== undefined ? Number(process.env.PROVIDER_INDEX) : Number(companies[0]?.id);
+  const provider = companies.find((p) => p.id === String(providerIndex));
   if (!provider) {
-    throw new Error(`Provider ${providerIndex} does not issue company identities. Business ID providers: ${companies.map((p) => p.index).join(', ') || 'none'}.`);
+    throw new Error(`Provider ${providerIndex} does not issue company identities. Business ID providers: ${companies.map((p) => p.id).join(', ') || 'none'}.`);
   }
-  console.log(`1. The company's provider: ${provider.index} ${provider.name} ("${provider.display}")\n`);
+  console.log(`1. The company's provider: ${provider.id} ${provider.name}\n`);
 
   // 2. Which identity number: the next free one with this provider (it asks the provider, as recovery does).
   const identityIndex = process.env.IDENTITY_INDEX !== undefined
     ? Number(process.env.IDENTITY_INDEX)
-    : await identity.nextIdentityIndex({ providerIndex });
+    : await identity.nextIdentityIndex(providerIndex);
   console.log(`2. Identity number ${identityIndex} with provider ${providerIndex}\n`);
 
   // 3. The identity request, from the company's seed, and the link to the provider's company page. From here on it is
   //    the same as for a person: the same calls, the same checks.
   const listener = checkOnly ? null : await listenForIdentityCallback({ signal: cancel.signal });
-  const { issuanceUrl } = await identity.createIdentityRequest({
-    providerIndex, identityIndex, redirectUri: listener?.redirectUri ?? 'http://localhost:4000/callback',
-  });
+  const { url: issuanceUrl } = await identity.startVerification({ provider: providerIndex, identityIndex, returnUrl: listener?.redirectUri ?? 'http://localhost:4000/callback' });
   console.log(`3. The company verification page opens at ${await pageOpens(issuanceUrl)}`);
   console.log('   There the company gives its LEI, its company documents, and the ID of the person signing for it.\n');
   if (checkOnly) {
@@ -84,13 +82,13 @@ try {
 
     // 4-5. As for a person: collect the issued identity (checked to be this seed's), and keep it. NOT ENCRYPTED: it holds
     //      the company's details; a real wallet keeps it in secure storage, like the seed phrase.
-    const summary = await identity.retrieveIdentity(await listener.callback, { signal: cancel.signal });
+    const summary = await identity.completeVerification({ providerIndex, identityIndex }, await listener.callback, { signal: cancel.signal });
     console.log('\n4. The company\'s identity is issued:', summary);
     const file = keepIdentity(folder, { providerIndex, identityIndex }, await identity.exportIdentity({ providerIndex, identityIndex }));
     console.log(`5. Exported and kept in ${file} (plain text: a real wallet uses secure storage). Accounts are created from it as for a person (create-account).`);
   }
 } catch (e) {
-  console.error(e instanceof IdentityIssuanceError ? `\nNo identity (${e.reason}): ${e.message}` : `\nFailed: ${e.message}`);
+  console.error(e instanceof IdentityIssuanceError ? `\nNo identity (${e.concordiumReason}): ${e.message}` : `\nFailed: ${e.message}`);
   process.exitCode = 1;
 } finally {
   identity.dispose();

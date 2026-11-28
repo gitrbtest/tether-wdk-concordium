@@ -1,4 +1,4 @@
-// Proofs, piece 1: a website's question — building it (requestFor, the website's side), reading and checking it,
+// Proofs: a website's question — building it (requestFor, the website's side), reading and checking it,
 // and describing it in plain English for the consent screen (the wallet's side). No network: building a question
 // records it on chain, so a tiny pretend chain takes the anchor here.
 import { test } from 'node:test';
@@ -12,13 +12,13 @@ import { readProofRequest } from '../../../src/proofs/proof-request.js';
 const NOW = new Date(Date.UTC(2026, 10, 3, 12)); // 3 Nov 2026, for the plain-English dates
 const rejectsWith = (fn, reason, pattern) => assert.throws(fn, (e) => {
   assert.ok(e instanceof ProofError, `a ProofError, not ${e?.name}: ${e?.message}`);
-  assert.equal(e.reason, reason);
+  assert.equal(e.concordiumReason, reason);
   if (pattern) assert.match(e.message, pattern);
   return true;
 });
 const rejectsLaterWith = (promise, reason, pattern) => assert.rejects(promise, (e) => {
   assert.ok(e instanceof ProofError, `a ProofError, not ${e?.name}: ${e?.message}`);
-  assert.equal(e.reason, reason);
+  assert.equal(e.concordiumReason, reason);
   if (pattern) assert.match(e.message, pattern);
   return true;
 });
@@ -40,6 +40,14 @@ const ask = (options) => requestFor({ network: 'testnet', website: 'shop.example
 /** The statements of a question's first part. */
 const statementsOf = (question) => question.subjectClaims[0].statements;
 
+/** The wording of an age check made today: the SDK's bound (getPastDate(18, 1)), written as a date. */
+const ageCheckText = () => {
+  const upper = sdk.getPastDate(18, 1);
+  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(upper.slice(4, 6)) - 1];
+  return `prove you were born before ${Number(upper.slice(6, 8))} ${month} ${upper.slice(0, 4)} (at least 18 years old), ` +
+    'without showing your date of birth';
+};
+
 test('requestFor: "adult" becomes Concordium\'s date-of-birth range, with a fresh nonce each time', async () => {
   const question = await ask({ providers: [0, 1], adult: true });
   const nonce = (q) => q.context.given.find((g) => g.label === 'Nonce').context;
@@ -52,7 +60,7 @@ test('requestFor: "adult" becomes Concordium\'s date-of-birth range, with a fres
   assert.equal(statement.type, 'AttributeInRange');
   assert.equal(statement.attributeTag, 'dob');
   assert.equal(statement.lower, '18000101');
-  assert.match(statement.upper, /^\d{8}$/);
+  assert.equal(statement.upper, sdk.getPastDate(18, 1), 'born no later than 18 years ago today (the SDK\'s own bound)');
 });
 
 test('requestFor: every option becomes one statement, in Concordium\'s format', async () => {
@@ -207,7 +215,7 @@ test('describeProofRequest: shown details, ranges, sets and dates, in plain Engl
 test('describeProofRequest: an age check made today says "at least 18"; set and document wording', async () => {
   // requestFor counts the 18 years back from today, so describe it as of today too (not the fixed NOW).
   const asks = describeProofRequest(await ask({ providers: [0], adult: true, residentIn: ['GB', 'DE'], documentValid: NOW }), { now: new Date() })[0].asks;
-  assert.match(asks[0].text, /at least 18 years old/);
+  assert.equal(asks[0].text, ageCheckText());
   assert.equal(asks[1].text, 'prove your country of residence is one of: GB, DE (without showing which)');
   assert.equal(asks[2].text, 'prove your ID document is still valid on 3 Nov 2026, without showing its dates');
 });

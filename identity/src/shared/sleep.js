@@ -7,11 +7,11 @@
  * @param {() => Error} cancelled
  * @returns {Promise<void>}
  */
-export function sleep(ms, signal, cancelled) {
+export function sleep (ms, signal, cancelled) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(done, ms);
-    function done() { signal?.removeEventListener('abort', abort); resolve(); }
-    function abort() { clearTimeout(timer); reject(cancelled()); }
-    signal?.addEventListener('abort', abort, { once: true });
-  });
+    const timer = setTimeout(done, ms)
+    function done () { signal?.removeEventListener('abort', abort); resolve() }
+    function abort () { clearTimeout(timer); reject(cancelled()) }
+    signal?.addEventListener('abort', abort, { once: true })
+  })
 }

@@ -11,7 +11,7 @@
  *
  *   WALLET (new person)                     PROVIDER 0
  *   ───────────────────                     ──────────
- *   1. createIdentityRequest: the request
+ *   1. startVerification: the request
  *      for identity 0, from the seed
  *   2. opens the provider's issuance address
  *      with the request ───────────────────► checks the request (follows its redirects)
@@ -24,7 +24,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { ConcordiumIdentity, IdentityProviders, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import IdentityProviders from '../../../src/providers/identity-providers.js'; // internal
 import { checkProvider } from '../../../scripts/lib/provider-check.mjs';
 import { liveTestnetConfig } from '../../helpers.mjs';
 
@@ -33,7 +34,7 @@ const GLOBAL_FINREG_TESTNET = 4; // Business ID
 
 // Steps 1-3 (by scripts/lib/provider-check.mjs, which `npm run check:providers` also uses).
 test('the Concordium testnet identity provider accepts our identity request', async () => {
-  const identity = new ConcordiumIdentity(randomBytes(64), await liveTestnetConfig());
+  const identity = new IdentityManagerConcordium(randomBytes(64), await liveTestnetConfig());
   try {
     const result = await checkProvider(identity, CONCORDIUM_TESTNET_IP);
     assert.equal(result.outcome, 'accepted', `${result.outcome}: ${result.detail}`);
@@ -45,7 +46,7 @@ test('the Concordium testnet identity provider accepts our identity request', as
 // Steps 1-3, for a company.
 test('the Global FinReg testnet provider (Business ID) accepts our identity request and opens its company page', async () => {
   const config = await liveTestnetConfig();
-  const identity = new ConcordiumIdentity(randomBytes(64), config);
+  const identity = new IdentityManagerConcordium(randomBytes(64), config);
   try {
     const provider = (await new IdentityProviders(config.identityProviders).list()).find((p) => p.index === GLOBAL_FINREG_TESTNET);
     assert.equal(provider?.kind, 'company', 'Global FinReg is recognised as a Business ID provider');

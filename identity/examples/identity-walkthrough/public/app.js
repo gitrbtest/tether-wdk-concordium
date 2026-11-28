@@ -66,7 +66,7 @@ const views = {
       <p class="eyebrow">Step 2 · Identity · Phase 2</p>
       <h2>Verify your identity</h2>
       <p class="note">The provider's page opened in a new tab: fill in its form there (on testnet, the Concordium
-        test provider accepts made-up details). <strong>Then come back to this tab:</strong> the provider's tab closes
+        test provider takes made-up details: press Fill random test values, then Create test identity). <strong>Then come back to this tab:</strong> the provider's tab closes
         itself, and this page follows each stage below.</p>
       <ol class="stages">
         ${s.verifyStages.map((name, i) => `<li class="${i + 1 < s.verification.stage ? 'done' : i + 1 === s.verification.stage ? 'now' : ''}">${esc(name)}</li>`).join('')}

@@ -22,8 +22,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as sdk from '@concordium/web-sdk';
-import { ConcordiumIdentity, ProofError } from '@concordium/wdk-identity-concordium';
-import { walletProxyFetch, globalFixture, ipInfoFixture, testnetConfig, recordedNode, nodeStatus, SIGNATURE_NOT_CHECKED } from '../../helpers.mjs';
+import { IdentityManagerConcordium, ProofError } from '@concordium/wdk-identity-concordium';
+import { walletProxyFetch, globalFixture, ipInfoFixture, testnetConfig, recordedNode, nodeStatus, IdentityManagerWithoutSignatureCheck, replyWith } from '../../helpers.mjs';
 
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECORDED = { providerIndex: 0, identityIndex: 334563111 };
@@ -68,8 +68,8 @@ async function walletWithIdentity({ anchor, validTo } = {}) {
     return recorded.fetch(url, options);
   };
   const node = recordedNode('testnet', { statuses: [anchor] });
-  const wallet = new ConcordiumIdentity(PHRASE, testnetConfig({ node }), { fetch, ...(validTo ? SIGNATURE_NOT_CHECKED : {}) });
-  await wallet.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 });
+  const wallet = new (validTo ? IdentityManagerWithoutSignatureCheck : IdentityManagerConcordium)(PHRASE, { ...testnetConfig({ node }), fetch });
+  await wallet.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 });
   return { wallet, node };
 }
 
@@ -83,7 +83,7 @@ function websiteChecks(proof) {
 
 const rejectsWith = (promise, reason, pattern) => assert.rejects(promise, (e) => {
   assert.ok(e instanceof ProofError, `a ProofError, not ${e?.name}: ${e?.message}`);
-  assert.equal(e.reason, reason);
+  assert.equal(e.concordiumReason, reason);
   if (pattern) assert.match(e.message, pattern);
   return true;
 });
@@ -92,7 +92,7 @@ const rejectsWith = (promise, reason, pattern) => assert.rejects(promise, (e) =>
 test('prove: "over 18" from the identity: Concordium\'s verifier accepts it, tied to the anchor\'s block', async () => {
   const asked = question({ build: (b) => b.addMinimumAge(18).revealAttribute('nationality') });
   const { wallet, node } = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  const proof = await wallet.prove({ ...RECORDED, request: asked.toJSON() });
+  const proof = await wallet.prove(RECORDED, asked.toJSON());
   const checked = websiteChecks(proof);
   assert.deepEqual(checked.context.requested.map((c) => [c.label, sdk.BlockHash.toHexString(c.context)]), [['BlockHash', ANCHOR_BLOCK]],
     'the proof is tied to the block the question was recorded in');
@@ -113,7 +113,7 @@ test('prove: the question as JSON text, as the SDK\'s object, or in WalletConnec
   const asked = question();
   const { wallet } = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
   for (const request of [JSON.stringify(asked), asked, { paramsJson: JSON.stringify(asked) }]) {
-    assert.equal(websiteChecks(await wallet.prove({ ...RECORDED, request })).subjectClaims.length, 1);
+    assert.equal(websiteChecks(await wallet.prove(RECORDED, request)).subjectClaims.length, 1);
   }
   wallet.dispose();
 });
@@ -122,8 +122,8 @@ test('prove: the question as JSON text, as the SDK\'s object, or in WalletConnec
 test('prove: a question accepting identity or account is answered from the identity', async () => {
   const asked = question({ kind: 'addAccountOrIdentityClaims', build: (b) => b.addMembership('countryOfResidence', ['DK', 'SE']) });
   const { wallet } = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  const [claim] = websiteChecks(await wallet.prove({ ...RECORDED, request: asked })).subjectClaims;
-  assert.ok(claim.type.includes('ConcordiumIdBasedSubjectClaims'));
+  const [claim] = websiteChecks(await wallet.prove(RECORDED, asked)).subjectClaims;
+  assert.deepEqual(claim.type, ['ConcordiumSubjectClaimsV1', 'ConcordiumIdBasedSubjectClaims']);
   wallet.dispose();
 });
 
@@ -139,7 +139,7 @@ test('prove: refused before anything is asked of the node when the answer would 
   ];
   for (const [asked, reason, pattern] of cases) {
     const { wallet, node } = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-    await rejectsWith(wallet.prove({ ...RECORDED, request: asked }), reason, pattern);
+    await rejectsWith(wallet.prove(RECORDED, asked), reason, pattern);
     assert.equal(node.statusCalls, 0, `${reason}: nothing asked of the node`);
     wallet.dispose();
   }
@@ -149,10 +149,10 @@ test('prove: refused before anything is asked of the node when the answer would 
 test('prove: an identity not held, or expired, is refused', async () => {
   const asked = question();
   const { wallet } = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  await rejectsWith(wallet.prove({ providerIndex: 0, identityIndex: 7, request: asked }), 'not-held');
+  await rejectsWith(wallet.prove({ providerIndex: 0, identityIndex: 7 }, asked), 'not-held');
   wallet.dispose();
   const expired = await walletWithIdentity({ anchor: anchoredOnChain(asked), validTo: '202510' });
-  await rejectsWith(expired.wallet.prove({ ...RECORDED, request: asked }), 'identity-expired', /2025-10/);
+  await rejectsWith(expired.wallet.prove(RECORDED, asked), 'identity-expired', /2025-10/);
   expired.wallet.dispose();
 });
 
@@ -165,7 +165,7 @@ test('prove: an anchor that is not on chain, or not final yet, is refused as anc
     [nodeStatus.committed(), 'committed', /not final yet/],
   ]) {
     const { wallet } = await walletWithIdentity({ anchor });
-    await assert.rejects(wallet.prove({ ...RECORDED, request: asked }), (e) => e.reason === 'anchor-not-found' && e.detail === detail && pattern.test(e.message));
+    await assert.rejects(wallet.prove(RECORDED, asked), (e) => e.concordiumReason === 'anchor-not-found' && e.detail === detail && pattern.test(e.message));
     wallet.dispose();
   }
 });
@@ -176,7 +176,7 @@ test('prove: an anchor that does not record this question is refused as anchor-m
   const another = question({ build: (b) => b.addMinimumAge(21) }); // the website recorded a different question
   for (const anchor of [anchoredOnChain(another), anchoredOnChain(asked, { transactionType: 'transfer' })]) {
     const { wallet } = await walletWithIdentity({ anchor });
-    await rejectsWith(wallet.prove({ ...RECORDED, request: asked }), 'anchor-mismatch', /does not record this question/);
+    await rejectsWith(wallet.prove(RECORDED, asked), 'anchor-mismatch', /does not record this question/);
     wallet.dispose();
   }
 });
@@ -185,7 +185,7 @@ test('prove: an anchor that does not record this question is refused as anchor-m
 test('prove: a node that cannot be asked is reported as reason node', async () => {
   const unreachable = Object.assign(new Error('connection refused'), { name: 'RpcError', code: 'UNAVAILABLE' });
   const { wallet } = await walletWithIdentity({ anchor: unreachable });
-  await assert.rejects(wallet.prove({ ...RECORDED, request: question() }), (e) => e.reason === 'node' && /connection refused/.test(e.detail));
+  await assert.rejects(wallet.prove(RECORDED, question()), (e) => e.concordiumReason === 'node' && /connection refused/.test(e.detail));
   wallet.dispose();
 });
 
@@ -193,10 +193,10 @@ test('prove: a node that cannot be asked is reported as reason node', async () =
 test('prove: what the question asks the wallet to fill in (e.g. the site it is connected to) is put in the proof', async () => {
   const asked = question({ requested: ['BlockHash', 'ResourceID'] });
   const { wallet } = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  await assert.rejects(wallet.prove({ ...RECORDED, request: asked }), /asks the wallet for its ResourceID: pass context/);
-  await assert.rejects(wallet.prove({ ...RECORDED, request: asked, context: { ResourceID: 'shop.example', Mood: 'x' } }),
+  await assert.rejects(wallet.prove(RECORDED, asked), /asks the wallet for its ResourceID: pass context/);
+  await assert.rejects(wallet.prove(RECORDED, asked, { context: { ResourceID: 'shop.example', Mood: 'x' } }),
     /context\.Mood is not asked for/);
-  const proof = await wallet.prove({ ...RECORDED, request: asked, context: { ResourceID: 'shop.example' } });
+  const proof = await wallet.prove(RECORDED, asked, { context: { ResourceID: 'shop.example' } });
   const filled = websiteChecks(proof).context.requested;
   assert.deepEqual(filled.map((c) => c.label).sort(), ['BlockHash', 'ResourceID']);
   assert.equal(filled.find((c) => c.label === 'ResourceID').context, 'shop.example');
@@ -207,7 +207,7 @@ test('prove: what the question asks the wallet to fill in (e.g. the site it is c
 test('prove: a changed answer is refused by the website\'s verifier', async () => {
   const asked = question();
   const { wallet } = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  const changed = JSON.parse(JSON.stringify(await wallet.prove({ ...RECORDED, request: asked })));
+  const changed = JSON.parse(JSON.stringify(await wallet.prove(RECORDED, asked)));
   changed.presentationContext.given.find((c) => c.label === 'ResourceID').context = 'another-shop.example';
   assert.throws(() => websiteChecks(changed), /not valid/);
   wallet.dispose();
@@ -222,7 +222,7 @@ test('prove: the question recorded on testnet, with its real anchor as the node 
     outcome: { blockHash: sdk.BlockHash.fromHexString(anchor.blockHash), summary: { type: 'accountTransaction', transactionType: anchor.transactionType, dataRegistered: { data: anchor.data } } },
   };
   const { wallet } = await walletWithIdentity({ anchor: onChain });
-  const checked = websiteChecks(await wallet.prove({ ...RECORDED, request: recordedQuestion }));
+  const checked = websiteChecks(await wallet.prove(RECORDED, recordedQuestion));
   assert.equal(sdk.BlockHash.toHexString(checked.context.requested[0].context), anchor.blockHash);
   assert.equal(checked.subjectClaims[0].statement.find((s) => s.type === 'AttributeValue').attributeValue, 'DK');
   wallet.dispose();
@@ -232,7 +232,7 @@ test('prove: the question recorded on testnet, with its real anchor as the node 
 test('prove: a person\'s identity asked a company question (an LEI) is refused before the node is asked', async () => {
   const asked = question({ build: (b) => b.revealAttribute('lei') });
   const { wallet, node } = await walletWithIdentity({ anchor: anchoredOnChain(asked) });
-  await rejectsWith(wallet.prove({ ...RECORDED, request: asked }), 'cannot-prove', /no legal entity identifier \(LEI\)/);
+  await rejectsWith(wallet.prove(RECORDED, asked), 'cannot-prove', /no legal entity identifier \(LEI\)/);
   assert.equal(node.statusCalls, 0);
   wallet.dispose();
 });

@@ -3,14 +3,13 @@
  * shared `state` (what the page draws: never a seed or a key); long steps run in the background and report their
  * progress there, so the page only has to redraw.
  *
- *   start ─► choose-provider ─► verifying ─► identity ─► account ─► funded ─► (piece 4) send …
+ *   start ─► choose-provider ─► verifying ─► identity ─► account ─► funded ─► send …
  *            (or, with IDENTITY_INDEX: start ─► identity, imported from the copy the wallet kept)
  *   account: created from the identity (this package). funded: CCD, TN and CIS-2 received from the funding account
  *   through the wallet package, or, with no funding account, testnet CCD sent to it from any wallet.
  */
 import {
-  ConcordiumIdentity,
-  IdentityProviders,
+  IdentityManagerConcordium,
   IdentityIssuanceError,
   CONCORDIUM_TESTNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
@@ -18,6 +17,21 @@ import { IdentityStorageError } from '@concordium/wdk-identity-concordium';
 import { readFileSync } from 'node:fs';
 import { keepIdentity, keptIdentity } from '../terminal/kept-identities.mjs';
 import { randomBytes, randomInt } from 'node:crypto';
+
+/**
+ * The person's details to search the kept text for: the attribute values in the exported identity (plain JSON, see
+ * docs/storage-format.md), four characters or more so a match cannot happen by chance. If the text were encrypted,
+ * none would be found.
+ */
+function identityDetails(text) {
+  let attributes = {};
+  try {
+    const { identityObject } = JSON.parse(text);
+    attributes = (identityObject?.value ?? identityObject)?.attributeList?.chosenAttributes ?? {};
+  } catch { /* not readable JSON: nothing to find */ }
+  const values = Object.values(attributes).map(String).filter((v) => v.length >= 4);
+  return [...new Set(values)];
+}
 import { checkProvider } from '../../scripts/lib/provider-check.mjs';
 import WalletManagerConcordium, { CONCORDIUM_TESTNET_CONFIG } from '@concordium/wdk-wallet-concordium';
 import {
@@ -25,6 +39,12 @@ import {
   toBaseUnits, formatAmount, formatCcd, formatPlt,
 } from './chain.mjs';
 import { AccountAddress } from '@concordium/web-sdk';
+
+/** The identity's summary as the walkthrough shows it: its numbers, and months as YYYYMM (as Concordium writes them). */
+const yyyymm = (date) => (date ? `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, '0')}` : undefined);
+const shown = ({ identity, createdAt, validTo, maxAccounts }) => ({
+  ...identity, createdAt: yyyymm(createdAt), validTo: yyyymm(validTo), maxAccounts,
+});
 
 
 // Step 3b's "another wallet": a second PUBLIC demonstration phrase, which has no identity of its own.
@@ -63,7 +83,7 @@ export default class DemoFlow {
     this.checkProviders = checkProviders;
     // The package stores nothing: it hands the identity to the wallet (exportIdentity), which keeps it its own way.
     this.#config = { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node };
-    this.#identity = new ConcordiumIdentity(settings.seedPhrase, this.#config, { fetch: fetchFn });
+    this.#identity = new IdentityManagerConcordium(settings.seedPhrase, { ...this.#config, fetch: fetchFn });
     Object.assign(state, {
       providers: null, verification: null, identity: null, account: null, balances: null, activity: [], busy: null, error: null,
       fundingAddress: null, sponsored: null, lastSend: null, storage: null,
@@ -103,7 +123,7 @@ export default class DemoFlow {
       const which = { providerIndex: this.#settings.providerIndex, identityIndex: this.#settings.identityIndex };
       const kept = keptIdentity(this.#settings.identityFolder, which);
       if (!kept) throw new Error(`No identity ${which.identityIndex} is kept in ${this.#settings.identityFolder}.`);
-      const summary = await this.#identity.importIdentity(kept);
+      const summary = shown(await this.#identity.importIdentity(kept));
       this.#keptFile = keepIdentity(this.#settings.identityFolder, which, kept); // the same text, where it already was
       this.state.identity = { ...summary, providerName: await this.#providerName(which.providerIndex), loaded: true, keptIn: this.#keptFile };
       this.state.step = 'identity';
@@ -114,10 +134,9 @@ export default class DemoFlow {
   }
 
   async #listProviders() {
-    const providers = await new IdentityProviders(this.#config.identityProviders).list();
+    const providers = await this.#identity.getProviders(); // checked against the chain; each with a verification page
     this.state.providers = providers
-      .filter((p) => p.issuanceStart)
-      .map(({ index, name }) => ({ index, name, online: this.checkProviders ? 'checking' : 'not checked' }));
+      .map(({ id, name }) => ({ index: Number(id), name, online: this.checkProviders ? 'checking' : 'not checked' }));
     if (this.checkProviders) this.#checkOnline(); // in the background: a few seconds per provider
   }
 
@@ -127,7 +146,7 @@ export default class DemoFlow {
    * from a throwaway random seed, never the demo's.
    */
   async #checkOnline() {
-    const checker = new ConcordiumIdentity(randomBytes(64), this.#config, { fetch: this.#fetch });
+    const checker = new IdentityManagerConcordium(randomBytes(64), { ...this.#config, fetch: this.#fetch });
     try {
       await Promise.all((this.state.providers ?? []).map(async (provider) => {
         try {
@@ -143,7 +162,7 @@ export default class DemoFlow {
   }
 
   async #providerName(index) {
-    return (await new IdentityProviders(this.#config.identityProviders).get(index)).name;
+    return (await this.#identity.getProviders()).find((p) => p.id === String(index))?.name ?? `provider ${index}`;
   }
 
   // ---- Verify -----------------------------------------------------------------------------------------------
@@ -156,9 +175,7 @@ export default class DemoFlow {
     if (provider.online !== 'online' && provider.online !== 'not checked') {
       throw new Error(`${provider.name} is ${provider.online === 'checking' ? 'still being checked' : 'not available'}: choose it once it is online.`);
     }
-    const { issuanceUrl } = await this.#identity.createIdentityRequest({
-      providerIndex, identityIndex: this.#settings.identityIndex, redirectUri: this.#returnUrl,
-    });
+    const { url: issuanceUrl } = await this.#identity.startVerification({ provider: providerIndex, identityIndex: this.#settings.identityIndex, returnUrl: this.#returnUrl });
     this.state.verification = { providerIndex, stage: 1 }; // stages are 1-based positions in VERIFY_STAGES
     this.state.step = 'verifying';
     setTimeout(() => { if (this.state.verification?.stage === 1) this.state.verification.stage = 2; }, 1500);
@@ -177,7 +194,7 @@ export default class DemoFlow {
     const { providerIndex } = this.state.verification;
     const slot = { providerIndex, identityIndex: this.#settings.identityIndex };
     try {
-      const summary = await this.#identity.retrieveIdentity(url, { ...slot, intervalMs: 2000 });
+      const summary = shown(await this.#identity.completeVerification(slot, url, { intervalMs: 2000 }));
       this.state.verification.stage = 4;
       // The package hands the identity over as text, NOT encrypted (it holds the person's details): a real wallet keeps
       // it in its secure storage, like the seed phrase. This demo keeps it in a file, for test identities only.
@@ -187,7 +204,7 @@ export default class DemoFlow {
       this.state.step = 'identity';
     } catch (e) {
       this.state.error = e instanceof IdentityIssuanceError
-        ? `The identity was not issued (${e.reason}): ${e.message}`
+        ? `The identity was not issued (${e.concordiumReason}): ${e.message}`
         : `Collecting the identity failed: ${e.message}`;
       this.state.step = 'choose-provider';
     }
@@ -219,18 +236,14 @@ export default class DemoFlow {
     panel.kept = this.#whatIsKept();
   }
 
-  #which() {
-    return { providerIndex: this.state.identity.providerIndex, identityIndex: this.state.identity.identityIndex };
-  }
-
   /** As after an app restart: a new wallet object from a seed phrase imports the kept text. */
   async #importWithNewWallet(seedPhrase) {
-    const restarted = new ConcordiumIdentity(seedPhrase, this.#config, { fetch: this.#fetch });
+    const restarted = new IdentityManagerConcordium(seedPhrase, { ...this.#config, fetch: this.#fetch });
     try {
-      const summary = await restarted.importIdentity(readFileSync(this.#keptFile, 'utf8'));
+      const summary = shown(await restarted.importIdentity(readFileSync(this.#keptFile, 'utf8')));
       return { outcome: 'imported', validTo: summary.validTo };
     } catch (e) {
-      if (e instanceof IdentityStorageError) return { outcome: 'refused', reason: e.reason, message: e.message };
+      if (e instanceof IdentityStorageError) return { outcome: 'refused', reason: e.concordiumReason, message: e.message };
       throw e;
     } finally {
       restarted.dispose();
@@ -243,7 +256,7 @@ export default class DemoFlow {
    */
   #whatIsKept() {
     const text = readFileSync(this.#keptFile, 'utf8');
-    const details = this.#identityDetails();
+    const details = identityDetails(text);
     return {
       where: this.#keptFile.replace(/\\/g, '/'),
       characters: text.length,
@@ -251,21 +264,6 @@ export default class DemoFlow {
       searched: details.length,
       found: details.filter((detail) => text.includes(detail)),
     };
-  }
-
-  /**
-   * The identity's own details to search the kept text for: its attribute values (four characters or more, so a
-   * match cannot happen by chance). The demo reads them from the identity the wallet holds in memory (an internal of
-   * the package, used here for this check only).
-   */
-  #identityDetails() {
-    let attributes = {};
-    try {
-      const held = this.#identity._held.require(this.#which().providerIndex, this.#which().identityIndex);
-      attributes = (held.value ?? held).attributeList?.chosenAttributes ?? {};
-    } catch { /* not held: search the field names only */ }
-    const values = Object.values(attributes).map(String).filter((v) => v.length >= 4);
-    return [...new Set(values)];
   }
 
   // ---- Step 4: create an account ------------------------------------------------------------------------------
@@ -278,7 +276,7 @@ export default class DemoFlow {
       const { providerIndex, identityIndex } = this.state.identity;
       const line = this.#log("Sending the account's credential through the node, waiting until it is final");
       const started = Date.now();
-      const account = await this.#identity.createAccount({ providerIndex, identityIndex, credNumber: 0, intervalMs: this.pauseMs });
+      const account = await this.#identity.createAccount({ providerIndex, identityIndex }, { index: 0, intervalMs: this.pauseMs });
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
       this.#done(line, account.created ? `Account created, final on chain in ${seconds} s` : 'The account already exists on chain: nothing was sent',
         account.transactionHash && transactionLink(account.transactionHash));
@@ -388,7 +386,7 @@ export default class DemoFlow {
     this.#run(async () => {
       const { providerIndex, identityIndex } = this.state.identity;
       let line = this.#log('Creating a second account (account 1) for the sender, waiting until final');
-      const second = await this.#identity.createAccount({ providerIndex, identityIndex, credNumber: 1, intervalMs: this.pauseMs });
+      const second = await this.#identity.createAccount({ providerIndex, identityIndex }, { index: 1, intervalMs: this.pauseMs });
       this.#done(line, second.created ? 'Account 1 created: the sender' : 'Account 1 already exists: the sender', second.transactionHash && transactionLink(second.transactionHash));
       const sender = await walletAccount(this.#wallet ??= this.#makeWallet(this.#settings.seedPhrase), second.path, { pauseMs: this.pauseMs });
       const recipient = await this.#account();

@@ -23,7 +23,7 @@
  * sender's CCD.
  */
 import { existsSync } from 'node:fs';
-import { ConcordiumIdentity, AccountCreationError, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium, AccountCreationError, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
 import { keptIdentity } from './kept-identities.mjs';
 import WalletManagerConcordium, { CONCORDIUM_TESTNET_CONFIG, AccountNotCreatedError } from '@concordium/wdk-wallet-concordium';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
@@ -122,7 +122,7 @@ async function checkEnoughCcd(sender, address, fee, amount = 0n) {
 /** Create the first unused account in the example's range (an existing one is found, nothing sent). */
 async function nextNewAccount(identity) {
   for (let credNumber = EXAMPLE_ACCOUNTS.first; credNumber <= EXAMPLE_ACCOUNTS.last; credNumber++) {
-    const account = await identity.createAccount({ providerIndex, identityIndex, credNumber });
+    const account = await identity.createAccount({ providerIndex, identityIndex }, { index: credNumber });
     if (account.created) return account;
   }
   throw new Error(`All example accounts (${EXAMPLE_ACCOUNTS.first}–${EXAMPLE_ACCOUNTS.last}) of this identity are used.`);
@@ -165,7 +165,7 @@ const identityProviders = await (await fetch('https://wallet-proxy.testnet.conco
 // The wallet's own connection to a Concordium node (here Concordium's public testnet node): the package never
 // opens one itself.
 const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
-const identity = new ConcordiumIdentity(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
+const identity = new IdentityManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
 const wallet = new WalletManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_CONFIG });   // the new accounts, through WDK
 const funder = new WalletManagerConcordium(FUNDING_SEED, { ...CONCORDIUM_TESTNET_CONFIG }); // the funding account
 
@@ -175,7 +175,7 @@ try {
   const exported = keptIdentity(folder, { providerIndex, identityIndex });
   if (exported === null) throw new Error(`Nothing kept in ${folder}: run npm run example:verify-identity first, or set IDENTITY_INDEX.`);
   const summary = await identity.importIdentity(exported);
-  done(`valid to ${summary.validTo}, up to ${summary.maxAccounts} accounts`);
+  done(`valid to ${summary.validTo.toISOString().slice(0, 7)}, up to ${summary.maxAccounts} accounts`);
 
   // 2. Create a new account from the identity (as create-account does): the first unused account number from 10
   //    up. Only proofs from the identity go to the chain, never the person's details. Free, and final in seconds.
@@ -257,7 +257,7 @@ try {
 
   console.log('\nDone. Everything above is on testnet; the links open it on CCDScan, Concordium\'s explorer.');
 } catch (e) {
-  if (e instanceof AccountCreationError) console.error(`\nAccountCreationError (${e.reason}): ${e.message}`);
+  if (e instanceof AccountCreationError) console.error(`\nAccountCreationError (${e.concordiumReason}): ${e.message}`);
   else console.error(`\nStopped: ${e.message}`);
   process.exitCode = 1;
 } finally {

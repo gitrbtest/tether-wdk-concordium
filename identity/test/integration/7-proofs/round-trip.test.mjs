@@ -46,9 +46,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as sdk from '@concordium/web-sdk';
-import { ConcordiumIdentity } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium } from '@concordium/wdk-identity-concordium';
 import { requestFor, checkPresentation, connectToNode } from '@concordium/wdk-identity-concordium/verify';
-import { liveTestnetConfig } from '../../helpers.mjs';
+import { liveTestnetConfig, replyWith } from '../../helpers.mjs';
 
 const WRITE = process.env.WRITE === '1';
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -58,8 +58,8 @@ const { question: RECORDED_QUESTION, anchor } = JSON.parse(readFileSync(new URL(
 
 /** A wallet holding the recorded identity, collected live from the provider, with a real testnet node. */
 async function liveWallet() {
-  const wallet = new ConcordiumIdentity(PHRASE, await liveTestnetConfig());
-  await wallet.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 });
+  const wallet = new IdentityManagerConcordium(PHRASE, await liveTestnetConfig());
+  await wallet.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 });
   return wallet;
 }
 
@@ -69,7 +69,7 @@ test('on testnet: the wallet answers the recorded question from its identity; bo
   const node = connectToNode('testnet');
   const wallet = await liveWallet();
   try {
-    const answer = JSON.parse(JSON.stringify(await wallet.prove({ ...RECORDED, request: RECORDED_QUESTION })));
+    const answer = JSON.parse(JSON.stringify(await wallet.prove(RECORDED, RECORDED_QUESTION)));
     assert.equal(answer.presentationContext.requested[0].context, anchor.blockHash, 'tied to the block the question was recorded in');
     assert.doesNotMatch(JSON.stringify(answer), /:cred:/, 'no account is named');
 
@@ -119,7 +119,7 @@ test('on testnet, WRITE=1: a fresh sponsored question is recorded, answered and 
   console.log(`  question recorded: https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=${question.transactionRef}`);
   const wallet = await liveWallet();
   try {
-    const answer = await wallet.prove({ ...RECORDED, request: question });
+    const answer = await wallet.prove(RECORDED, question);
     const result = await checkPresentation(answer, question, { node, network: 'testnet' });
     assert.equal(result.ok, true, JSON.stringify(result.reasons));
     const copied = await checkPresentation(answer, RECORDED_QUESTION, { node, network: 'testnet' });
@@ -144,8 +144,8 @@ test('on testnet, WRITE=1: an account question is answered from account 0, namin
   console.log(`  question recorded: https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=${question.transactionRef}`);
   const wallet = await liveWallet();
   try {
-    await assert.rejects(wallet.prove({ ...RECORDED, request: question }), (e) => e.reason === 'account-only');
-    const answer = await wallet.prove({ ...RECORDED, request: question, credNumber: 0 });
+    await assert.rejects(wallet.prove(RECORDED, question), (e) => e.concordiumReason === 'account-only');
+    const answer = await wallet.prove(RECORDED, question, { credNumber: 0 });
     const result = await checkPresentation(answer, question, { node, network: 'testnet' });
     assert.equal(result.ok, true, JSON.stringify(result.reasons));
     assert.deepEqual(result.credentials, [{ from: 'account', issuer: 0, account: '3Z4WkEMb5msvBRPAZyneFcntHWqceHf7Q9JitSjBAegvQXSB5t',

@@ -14,7 +14,7 @@
  *   CRED_NUMBER      which account under the identity: 0, 1, 2… (default: the next new one, from nextCredNumber)
  */
 import {
-  ConcordiumIdentity,
+  IdentityManagerConcordium,
   AccountCreationError,
   IdentityStorageError,
   CONCORDIUM_TESTNET_IDENTITY_CONFIG,
@@ -40,7 +40,7 @@ const identityProviders = await (await fetch('https://wallet-proxy.testnet.conco
 // The wallet's own connection to a Concordium node (here Concordium's public testnet node): the package never
 // opens one itself.
 const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
-const identity = new ConcordiumIdentity(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
+const identity = new IdentityManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
 
 try {
   // 1. Import the kept identity (as load-identity does): an account can only be made from an identity the
@@ -53,7 +53,7 @@ try {
     process.exitCode = 1;
   } else {
     const summary = await identity.importIdentity(exported);
-    console.log(`   imported: valid to ${summary.validTo}, up to ${summary.maxAccounts} accounts\n`);
+    console.log(`   imported: valid to ${summary.validTo.toISOString().slice(0, 7)}, up to ${summary.maxAccounts} accounts\n`);
 
     // 2. Create the account. createAccount first checks the identity is not expired and that the account number
     //    is allowed, and asks the chain whether this account already exists (then it just returns it, sending
@@ -68,7 +68,7 @@ try {
       : await identity.nextCredNumber({ providerIndex, identityIndex });
     console.log(`2. Create account ${credNumber} on testnet (sent to the node; usually a few seconds)`);
     const started = Date.now();
-    const account = await identity.createAccount({ providerIndex, identityIndex, credNumber });
+    const account = await identity.createAccount({ providerIndex, identityIndex }, { index: credNumber });
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     console.log(account.created
       ? `   created in ${seconds} s, final on chain (transaction ${account.transactionHash})`
@@ -83,9 +83,9 @@ try {
   // AccountCreationError says why no account was made (e.g. identity-expired, rejected by the chain, timeout);
   // IdentityStorageError, why the saved identity could not be loaded.
   if (e instanceof AccountCreationError) {
-    console.error(`AccountCreationError (${e.reason}): ${e.message}`);
+    console.error(`AccountCreationError (${e.concordiumReason}): ${e.message}`);
   } else if (e instanceof IdentityStorageError) {
-    console.error(`IdentityStorageError (${e.reason}): ${e.message}`);
+    console.error(`IdentityStorageError (${e.concordiumReason}): ${e.message}`);
   } else {
     console.error('Failed:', e.message);
   }

@@ -8,22 +8,22 @@
  * The secret keys come from the wallet's key derivation (hdWallet), as for the identity request; the seed
  * itself is never handed to the SDK.
  */
-import * as sdk from '@concordium/web-sdk';
-import { sha256 } from '@noble/hashes/sha256';
-import { bytesToHex } from '@noble/hashes/utils';
-import { asHex, wipe, sdkCryptography } from '../shared/cryptography.js';
+import * as sdk from '@concordium/web-sdk'
+import { sha256 } from '@noble/hashes/sha256'
+import { bytesToHex } from '@noble/hashes/utils'
+import { asHex, wipe, sdkCryptography } from '../shared/cryptography.js'
 
 /**
  * The address of account number credNumber under an identity, without building the credential (fast):
  * it comes from the credential id, which comes from the seed and the network's commitment key.
  */
-export async function accountAddressOf({ provider, globalContext, hdWallet, identityIndex, credNumber }) {
-  const credId = await hdWallet.getCredentialId(provider.ipInfo.ipIdentity, identityIndex, credNumber, globalContext);
-  return sdk.getAccountAddress(asHex(credId)).toString();
+export async function accountAddressOf ({ provider, globalContext, hdWallet, identityIndex, credNumber }) {
+  const credId = await hdWallet.getCredentialId(provider.ipInfo.ipIdentity, identityIndex, credNumber, globalContext)
+  return sdk.getAccountAddress(asHex(credId)).toString()
 }
 
 /** The attribute names an identity can hold, e.g. 'firstName', 'countryOfResidence'. */
-export const ATTRIBUTE_NAMES = Object.keys(sdk.AttributesKeys).filter((name) => Number.isNaN(Number(name)));
+export const ATTRIBUTE_NAMES = Object.keys(sdk.AttributesKeys).filter((name) => Number.isNaN(Number(name)))
 
 /**
  * The signed credential for account number credNumber of an identity.
@@ -45,14 +45,14 @@ export const ATTRIBUTE_NAMES = Object.keys(sdk.AttributesKeys).filter((name) => 
  *   credInfo the credential, readable (keys, policy, proofs; without the signature); transactionHash identifies it on
  *   chain (known before it is sent).
  */
-export async function buildAccountCredential({
-  provider, globalContext, hdWallet, idObject, identityIndex, credNumber, revealAttributes = [], expiry, cryptography = sdkCryptography,
+export async function buildAccountCredential ({
+  provider, globalContext, hdWallet, idObject, identityIndex, credNumber, revealAttributes = [], expiry, cryptography = sdkCryptography
 }) {
   // Keys are derived with the provider's own index, so the credential and the keys always agree.
-  const ipIdentity = provider.ipInfo.ipIdentity;
-  const attributeRandomness = {};
+  const ipIdentity = provider.ipInfo.ipIdentity
+  const attributeRandomness = {}
   for (const name of ATTRIBUTE_NAMES) {
-    attributeRandomness[name] = asHex(await hdWallet.getAttributeCommitmentRandomness(ipIdentity, identityIndex, credNumber, sdk.AttributesKeys[name]));
+    attributeRandomness[name] = asHex(await hdWallet.getAttributeCommitmentRandomness(ipIdentity, identityIndex, credNumber, sdk.AttributesKeys[name]))
   }
 
   const unsigned = await cryptography.createCredentialPayloadNoSeed({
@@ -68,32 +68,32 @@ export async function buildAccountCredential({
     sigRetrievelRandomness: asHex(await hdWallet.getSignatureBlindingRandomness(ipIdentity, identityIndex)),
     credentialPublicKeys: {
       keys: { 0: { schemeId: 'Ed25519', verifyKey: asHex(await hdWallet.getAccountPublicKey(ipIdentity, identityIndex, credNumber)) } },
-      threshold: 1,
+      threshold: 1
     },
-    attributeRandomness,
-  }, sdk.TransactionExpiry.fromDate(expiry));
+    attributeRandomness
+  }, sdk.TransactionExpiry.fromDate(expiry))
 
   // Signed with the new account's key, so the chain knows the sender controls it. The key bytes are
   // zeroed straight after (the SDK takes keys as hex text, which JavaScript cannot wipe).
-  const signingKey = await hdWallet.getAccountSigningKey(ipIdentity, identityIndex, credNumber);
-  let signature;
+  const signingKey = await hdWallet.getAccountSigningKey(ipIdentity, identityIndex, credNumber)
+  let signature
   try {
-    signature = await sdk.signCredentialTransaction(unsigned, asHex(signingKey)); // plain JavaScript (Ed25519): fast anywhere
+    signature = await sdk.signCredentialTransaction(unsigned, asHex(signingKey)) // plain JavaScript (Ed25519): fast anywhere
   } finally {
-    wipe(signingKey);
+    wipe(signingKey)
   }
 
-  const expiryEpochSeconds = Number(unsigned.expiry.expiryEpochSeconds);
+  const expiryEpochSeconds = Number(unsigned.expiry.expiryEpochSeconds)
   // The credential with its signature, in the bytes a node takes (the SDK's own serializer).
-  const payload = new Uint8Array(await cryptography.serializeCredentialDeploymentPayload([signature], unsigned));
+  const payload = new Uint8Array(await cryptography.serializeCredentialDeploymentPayload([signature], unsigned))
   return {
     payload,
     expiry: unsigned.expiry,
     credInfo: unsigned.unsignedCdi,
     transactionHash: credentialTransactionHash(expiryEpochSeconds, payload),
     address: sdk.getAccountAddress(unsigned.unsignedCdi.credId).toString(),
-    expiryEpochSeconds,
-  };
+    expiryEpochSeconds
+  }
 }
 
 /**
@@ -102,13 +102,13 @@ export async function buildAccountCredential({
  * value Concordium's SDK gives (getDeploymentDetails; a unit test compares them), worked out in plain JavaScript, so
  * it works on phones too (the SDK's React Native build cannot pass that function its 64-bit expiry).
  */
-export function credentialTransactionHash(expiryEpochSeconds, payload) {
-  const expiry = new Uint8Array(8);
-  let rest = expiryEpochSeconds;
-  for (let i = 7; i >= 0; i--) { expiry[i] = rest % 256; rest = Math.floor(rest / 256); }
-  const item = new Uint8Array(1 + 8 + payload.length);
-  item[0] = 1;
-  item.set(expiry, 1);
-  item.set(payload, 9);
-  return bytesToHex(sha256(item));
+export function credentialTransactionHash (expiryEpochSeconds, payload) {
+  const expiry = new Uint8Array(8)
+  let rest = expiryEpochSeconds
+  for (let i = 7; i >= 0; i--) { expiry[i] = rest % 256; rest = Math.floor(rest / 256) }
+  const item = new Uint8Array(1 + 8 + payload.length)
+  item[0] = 1
+  item.set(expiry, 1)
+  item.set(payload, 9)
+  return bytesToHex(sha256(item))
 }

@@ -5,9 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  ConcordiumIdentity, IdentityStorageError, CONCORDIUM_TESTNET_IDENTITY_CONFIG, CONCORDIUM_MAINNET_IDENTITY_CONFIG,
+  IdentityManagerConcordium, IdentityStorageError, CONCORDIUM_TESTNET_IDENTITY_CONFIG, CONCORDIUM_MAINNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
-import { walletProxyFetch, testnetConfig, mainnetConfig, recordedNode } from '../../helpers.mjs';
+import { walletProxyFetch, testnetConfig, mainnetConfig, recordedNode, identitySummary, replyWith } from '../../helpers.mjs';
 
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const OTHER_PHRASE = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
@@ -26,7 +26,7 @@ function wallet(phrase = PHRASE, config = testnetConfig()) {
       ? { ok: true, status: 200, json: async () => JSON.parse(fixture('identity-done.testnet.json')) }
       : recorded.fetch(url, options);
   };
-  const w = new ConcordiumIdentity(phrase, config, { fetch });
+  const w = new IdentityManagerConcordium(phrase, { ...config, fetch });
   w.calls = calls;
   return w;
 }
@@ -34,13 +34,13 @@ function wallet(phrase = PHRASE, config = testnetConfig()) {
 /** A wallet holding the recorded identity (collected from its code_uri, as after verifying). */
 async function holding() {
   const w = wallet();
-  await w.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 });
+  await w.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 });
   return w;
 }
 
 const unreadable = (pattern) => (e) => {
   assert.ok(e instanceof IdentityStorageError, `an IdentityStorageError, not ${e?.name}: ${e?.message}`);
-  assert.equal(e.reason, 'unreadable');
+  assert.equal(e.concordiumReason, 'unreadable');
   if (pattern) assert.match(e.message, pattern);
   return true;
 };
@@ -57,16 +57,19 @@ test("export → import in a new wallet object: the identity is held again, afte
   const node = recordedNode('testnet');
   const after = wallet(PHRASE, testnetConfig({ node })); // e.g. after an app restart: only the seed
   const summary = await after.importIdentity(text);
-  assert.deepEqual(summary, { ...RECORDED, createdAt: '202609', validTo: '202709', maxAccounts: 200 });
+  assert.deepEqual(summary, identitySummary(RECORDED, { createdAt: '202609', validTo: '202709', maxAccounts: 200 }));
   assert.equal(node.calls, 1, "the ownership check uses the network's parameters, from the node");
-  assert.equal(typeof await after.exportIdentity(RECORDED), 'string', 'held: it can be exported again');
+  assert.equal(await after.exportIdentity(RECORDED), text, 'held: it exports again, the same text');
   after.dispose();
 });
 
 test("the export is NOT encrypted: the person's details are readable in it (so the wallet must keep it secret)", async () => {
   const w = await holding();
   const text = await w.exportIdentity(RECORDED);
-  for (const detail of ['John', 'Doe', '19700101', 'N-1234']) assert.ok(text.includes(detail), `${detail} is in the text`);
+  // The details, in plain JSON: anyone with the text can read them.
+  assert.deepEqual(JSON.parse(text).identityObject.value.attributeList.chosenAttributes, { countryOfResidence: 'DK', dob: '19700101', firstName: 'John', idDocExpiresAt: '20300101',
+    idDocIssuedAt: '20200101', idDocIssuer: 'DK', idDocNo: '12345', idDocType: '1', lastName: 'Doe', nationalIdNo: 'N-1234',
+    nationality: 'DK', sex: '0', taxIdNo: 'T-1234' });
   assert.equal(await w.exportIdentity(RECORDED), text, 'the same identity always gives the same text');
   w.dispose();
 });
@@ -76,11 +79,11 @@ test('an export of another seed phrase, another network or another identity numb
   const text = await w.exportIdentity(RECORDED);
   w.dispose();
   const json = JSON.parse(text);
-  await assert.rejects(wallet(OTHER_PHRASE).importIdentity(text), (e) => e instanceof IdentityStorageError && e.reason === 'not-yours');
+  await assert.rejects(wallet(OTHER_PHRASE).importIdentity(text), (e) => e instanceof IdentityStorageError && e.concordiumReason === 'not-yours');
   await assert.rejects(wallet(PHRASE, mainnetConfig()).importIdentity(text), unreadable(/for testnet, not mainnet/));
   // Claimed for another identity number: not this seed's key for that number.
   await assert.rejects(wallet().importIdentity(JSON.stringify({ ...json, identityIndex: 7 })),
-    (e) => e instanceof IdentityStorageError && e.reason === 'not-yours');
+    (e) => e instanceof IdentityStorageError && e.concordiumReason === 'not-yours');
   // An unknown format version.
   await assert.rejects(wallet().importIdentity(JSON.stringify({ ...json, v: 2 })), unreadable(/format version 2/));
 });
@@ -102,13 +105,13 @@ test('export: no identity held, a missing number, disposed; the old store option
   held.dispose();
   await assert.rejects(held.exportIdentity(RECORDED), /disposed/);
   await assert.rejects(held.importIdentity('x'), /disposed/);
-  assert.throws(() => new ConcordiumIdentity(PHRASE, testnetConfig(), { store: {} }), /exportIdentity.*importIdentity/);
+  assert.throws(() => new IdentityManagerConcordium(PHRASE, { ...testnetConfig(), store: {} }), /exportIdentity.*importIdentity/);
   w.dispose();
 });
 
 test('reads identities exported in format version 1 (golden file)', async () => {
   const w = wallet();
   const summary = await w.importIdentity(fixture('golden/identity-plain-v1.json').toString());
-  assert.deepEqual(summary, { ...RECORDED, createdAt: '202609', validTo: '202709', maxAccounts: 200 });
+  assert.deepEqual(summary, identitySummary(RECORDED, { createdAt: '202609', validTo: '202709', maxAccounts: 200 }));
   w.dispose();
 });

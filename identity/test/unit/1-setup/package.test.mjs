@@ -10,14 +10,23 @@ const readManifest = (root) => JSON.parse(readFileSync(new URL('package.json', r
 const manifest = readManifest(packageRoot);
 const walletManifest = readManifest(repositoryRoot);
 
-test('the package entry point loads', async () => {
+/** What each entry point exports, by name. */
+const MAIN_EXPORTS = ['AccountCreationError', 'CONCORDIUM_MAINNET_IDENTITY_CONFIG', 'CONCORDIUM_TESTNET_IDENTITY_CONFIG',
+  'CRYPTOGRAPHY_STEPS', 'IdentityError', 'IdentityErrorReason', 'IdentityIssuanceError', 'IdentityManagerConcordium',
+  'IdentityProtocolConcordium', 'IdentityProviderError', 'IdentityRecoveryError', 'IdentityStorageError', 'ProofError',
+  'SIGNATURE_CHECK_UNAVAILABLE', 'default', 'describeProofContext', 'describeProofRequest', 'sdkCryptography'];
+const NODE_EXPORTS = ['listenForIdentityCallback'];
+const VERIFY_EXPORTS = ['ProofError', 'checkPresentation', 'connectToNode', 'describeProofContext', 'describeProofRequest',
+  'requestFor'];
+
+test('the package entry point loads, with exactly its exports', async () => {
   const api = await import('@concordium/wdk-identity-concordium');
-  assert.equal(typeof api, 'object');
+  assert.deepEqual(Object.keys(api).sort(), MAIN_EXPORTS);
 });
 
 test('the optional Node.js extras load from their own entry point, and the main entry does not load them', async () => {
   const extras = await import('@concordium/wdk-identity-concordium/node');
-  assert.equal(typeof extras.listenForIdentityCallback, 'function');
+  assert.deepEqual(Object.keys(extras).sort(), NODE_EXPORTS);
   const main = await import('@concordium/wdk-identity-concordium');
   assert.equal(main.listenForIdentityCallback, undefined);
 
@@ -27,8 +36,7 @@ test('the optional Node.js extras load from their own entry point, and the main 
     .flatMap((entry) => (entry.isDirectory() ? sourcesIn(`${dir}${entry.name}/`) : [`${dir}${entry.name}`]));
   const nodeOnly = ['index.js', ...sourcesIn('src/')]
     .filter((file) => /from 'node:(http|https|net|fs)/.test(readFileSync(new URL(file, packageRoot), 'utf8')));
-  assert.ok(nodeOnly.length > 0);
-  for (const file of nodeOnly) assert.match(file, /^src\/node\//, `${file} uses Node-only modules outside src/node`);
+  assert.deepEqual(nodeOnly, ['src/node/identity-callback-listener.js'], 'only the callback listener uses Node-only modules');
   for (const file of ['index.js', ...sourcesIn('src/').filter((f) => !f.startsWith('src/node/'))]) {
     assert.doesNotMatch(readFileSync(new URL(file, packageRoot), 'utf8'), /\/node\//, `${file} does not import src/node`);
   }
@@ -59,7 +67,7 @@ test('the main entry uses no Node.js-only features, so it can run in browsers an
 
 test('the website side of proofs loads from its own entry point (/verify), and the main entry does not load it', async () => {
   const verify = await import('@concordium/wdk-identity-concordium/verify');
-  for (const name of ['requestFor', 'checkPresentation', 'connectToNode']) assert.equal(typeof verify[name], 'function', name);
+  assert.deepEqual(Object.keys(verify).sort(), VERIFY_EXPORTS);
   const main = await import('@concordium/wdk-identity-concordium');
   for (const name of ['requestFor', 'checkPresentation', 'connectToNode']) {
     assert.equal(main[name], undefined, `${name} is for websites, not wallets`);
@@ -78,8 +86,7 @@ test('the package stores nothing: no store classes, no testing entry; export and
   const node = await import('@concordium/wdk-identity-concordium/node');
   assert.equal(node.FileIdentityStore, undefined);
   await assert.rejects(import('@concordium/wdk-identity-concordium/testing'), /not defined by "exports"/);
-  assert.equal(typeof main.ConcordiumIdentity.prototype.exportIdentity, 'function');
-  assert.equal(typeof main.ConcordiumIdentity.prototype.importIdentity, 'function');
+  // exportIdentity and importIdentity themselves are tested in 4-keep-identity.
 });
 
 test('no file at the top of the package is named after a command its scripts run', async () => {
@@ -110,7 +117,8 @@ test('the Rust bindings are the exact version the SDK uses: one copy, upgraded t
   // is upgraded without them, two different versions of Concordium's cryptography would be installed.
   const lock = JSON.parse(readFileSync(new URL('package-lock.json', packageRoot), 'utf8')).packages;
   const pinned = manifest.dependencies['@concordium/rust-bindings'];
-  assert.match(pinned, /^\d+\.\d+\.\d+$/, 'pinned to an exact version');
+  assert.equal(`^${pinned}`, lock['node_modules/@concordium/web-sdk'].dependencies['@concordium/rust-bindings'],
+    'pinned to exactly the version the SDK asks for');
   assert.equal(lock['node_modules/@concordium/rust-bindings'].version, pinned, 'the installed version is the pinned one');
   assert.equal(lock['node_modules/@concordium/web-sdk/node_modules/@concordium/rust-bindings'], undefined,
     `the SDK needs a different version (${lock['node_modules/@concordium/web-sdk'].dependencies['@concordium/rust-bindings']}): `

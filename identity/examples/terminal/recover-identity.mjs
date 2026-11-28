@@ -17,7 +17,7 @@
  *
  * The default phrase is public and shared, so identities found with it may have been made by other people.
  */
-import { ConcordiumIdentity, IdentityRecoveryError, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium, IdentityRecoveryError, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
 import { keepIdentity } from './kept-identities.mjs';
 import WalletManagerConcordium, { CONCORDIUM_TESTNET_CONFIG } from '@concordium/wdk-wallet-concordium';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
@@ -43,8 +43,8 @@ async function read(fn) {
 }
 
 const amount = (base, decimals, unit) => `${(Number(base) / 10 ** decimals).toFixed(decimals === 0 ? 0 : 2)} ${unit}`;
-const yearMonth = (yyyymm) => `${yyyymm.slice(0, 4)}-${yyyymm.slice(4)}`;
-const thisMonth = Number(new Date().toISOString().slice(0, 7).replace('-', ''));
+const yearMonth = (date) => date.toISOString().slice(0, 7);   // a Date → 'YYYY-MM'
+const now = new Date();
 
 // The two packages, both given the same seed phrase, as a wallet app on the new phone would:
 // - `identity` (this package) handles identities: getting them back, exporting them to keep, finding their accounts;
@@ -55,7 +55,7 @@ const identityProviders = await (await fetch('https://wallet-proxy.testnet.conco
 // The wallet's own connection to a Concordium node (here Concordium's public testnet node): the package never
 // opens one itself.
 const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
-const identity = new ConcordiumIdentity(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
+const identity = new IdentityManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
 const wallet = new WalletManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_CONFIG });
 
 try {
@@ -74,7 +74,7 @@ try {
     console.log('   none found for this seed phrase');
   }
   for (const x of identities) {
-    const expired = Number(x.summary.validTo) < thisMonth;
+    const expired = x.summary.validTo < now;
     console.log(`   provider ${x.providerIndex}, identity ${x.identityIndex}: issued ${yearMonth(x.summary.createdAt)}, `
       + `valid until ${yearMonth(x.summary.validTo)}${expired ? ' (EXPIRED: no new accounts can be created from it)' : ''}`);
   }
@@ -122,7 +122,7 @@ try {
     console.log('\n(This demonstration phrase is public and shared: some identities found may have been made by other people.)');
   }
 } catch (e) {
-  console.error(e instanceof IdentityRecoveryError ? `IdentityRecoveryError (${e.reason}): ${e.message}` : `Failed: ${e.message}`);
+  console.error(e instanceof IdentityRecoveryError ? `IdentityRecoveryError (${e.concordiumReason}): ${e.message}` : `Failed: ${e.message}`);
   process.exitCode = 1;
 } finally {
   // Wipe the seed (and any identities held) from memory, in both packages, whatever happened above.

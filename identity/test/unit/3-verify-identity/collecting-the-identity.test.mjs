@@ -1,6 +1,6 @@
 /**
- * ConcordiumIdentity.waitForIdentity / retrieveIdentity: collecting an issued
- * identity by polling the provider's code_uri. Polling replies are scripted;
+ * IdentityManagerConcordium.completeVerification: collecting an issued identity from the provider's reply, by
+ * polling its code_uri. Polling replies are scripted;
  * the issued identity is a real one recorded from the testnet identity provider
  * (test/fixtures/identity-done.testnet.json); no external services.
  */
@@ -8,11 +8,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  ConcordiumIdentity,
+  IdentityManagerConcordium,
   IdentityIssuanceError,
   CONCORDIUM_TESTNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
-import { walletProxyFetch, testnetConfig } from '../../helpers.mjs';
+import { walletProxyFetch, testnetConfig, monthEnd, identitySummary, replyWith } from '../../helpers.mjs';
 
 const TEST_PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const CODE_URI = 'https://id-service.testnet.concordium.com/api/v1/identity/51cf6074722e6685934b4d06fba5baf0045d1d8130ead5ba7fac04dabff9ba3a';
@@ -39,18 +39,17 @@ function identityWithProviderReplies(replies) {
     if (reply.httpStatus) return { ok: false, status: reply.httpStatus, json: async () => ({}) };
     return { ok: true, status: 200, json: async () => reply };
   };
-  return { identity: new ConcordiumIdentity(TEST_PHRASE, testnetConfig(), { fetch: fakeFetch }), pollRequests };
+  return { identity: new IdentityManagerConcordium(TEST_PHRASE, { ...testnetConfig(), fetch: fakeFetch }), pollRequests };
 }
 
 test('polls until the identity is issued, keeps it inside, and returns only a summary', async () => {
   const { identity, pollRequests } = identityWithProviderReplies([PENDING_REPLY, PENDING_REPLY, issuedReply()]);
-  const summary = await identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, ...FAST });
+  const summary = await identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), FAST);
 
-  assert.deepEqual(summary, { ...ISSUED_FOR, createdAt: '202609', validTo: '202709', maxAccounts: 200 });
+  assert.deepEqual(summary, identitySummary(ISSUED_FOR, { createdAt: '202609', validTo: '202709', maxAccounts: 200 }));
   assert.equal(pollRequests.length, 3);
-  const held = identity._held._bytes.get(`${ISSUED_FOR.providerIndex}/${ISSUED_FOR.identityIndex}`);
-  assert.ok(held instanceof Uint8Array, 'held as bytes');
-  assert.deepEqual(JSON.parse(new TextDecoder().decode(held)), issuedReply().token.identityObject);
+  const exported = JSON.parse(await identity.exportIdentity(ISSUED_FOR));
+  assert.deepEqual(exported.identityObject, issuedReply().token.identityObject, 'held, exactly as issued');
   assert.doesNotMatch(JSON.stringify(summary), /John|Doe|19700101/, 'the summary carries no personal data');
 });
 
@@ -58,146 +57,138 @@ test('an identity object without the version wrapper is accepted too', async () 
   const done = issuedReply();
   done.token.identityObject = done.token.identityObject.value;
   const { identity } = identityWithProviderReplies([done]);
-  assert.equal((await identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, ...FAST })).maxAccounts, 200);
+  assert.equal((await identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), FAST)).maxAccounts, 200);
 });
 
 test('an identity issued for a different seed, provider or identity index is refused and not kept', async () => {
   const { identity } = identityWithProviderReplies([issuedReply()]);
-  await assert.rejects(() => identity.waitForIdentity(CODE_URI, { providerIndex: 0, identityIndex: 7, ...FAST }),
+  await assert.rejects(() => identity.completeVerification({ providerIndex: 0, identityIndex: 7 }, replyWith(CODE_URI)),
     /does not belong to this wallet for provider 0, identity 7/);
-  assert.equal(identity._held.size, 0);
+  await assert.rejects(identity.exportIdentity({ providerIndex: 0, identityIndex: 7 }), (e) => e.reason === 'IDENTITY_NOT_FOUND' && e.message === 'No identity is held for provider 0, identity 7: ' +
+    'collect it (completeVerification), recover it (recover or recoverIdentity) or import it (importIdentity) first.');
 });
 
 test('a rejection by the provider becomes IdentityIssuanceError (rejected) with its detail', async () => {
   const { identity } = identityWithProviderReplies([PENDING_REPLY, { status: 'error', token: null, detail: 'Identity verification failed' }]);
-  await assert.rejects(() => identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, ...FAST }), (e) =>
-    e instanceof IdentityIssuanceError && e.reason === 'rejected' && e.detail === 'Identity verification failed'
+  await assert.rejects(() => identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), FAST), (e) =>
+    e instanceof IdentityIssuanceError && e.concordiumReason === 'rejected' && e.detail === 'Identity verification failed'
     && /did not issue the identity: Identity verification failed/.test(e.message));
 });
 
 test('waiting stops with a timeout error, which says the same code_uri can be waited on again', async () => {
   const { identity } = identityWithProviderReplies([PENDING_REPLY]);
-  await assert.rejects(() => identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, timeoutMs: 40, intervalMs: 10 }), (e) =>
-    e instanceof IdentityIssuanceError && e.reason === 'timeout' && /Wait again with the same code_uri/.test(e.message));
+  await assert.rejects(() => identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), { timeoutMs: 40, intervalMs: 10 }), (e) =>
+    e instanceof IdentityIssuanceError && e.concordiumReason === 'timeout' && /Wait again with the same code_uri/.test(e.message));
 });
 
 test('waiting can be cancelled, before or during polling', async () => {
   const before = identityWithProviderReplies([PENDING_REPLY]);
   const aborted = AbortSignal.abort();
-  await assert.rejects(() => before.identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, signal: aborted }),
-    (e) => e instanceof IdentityIssuanceError && e.reason === 'cancelled');
+  await assert.rejects(() => before.identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), { signal: aborted }),
+    (e) => e instanceof IdentityIssuanceError && e.concordiumReason === 'cancelled');
   assert.equal(before.pollRequests.length, 0, 'no polling once already cancelled');
 
   const during = identityWithProviderReplies([PENDING_REPLY]);
   const controller = new AbortController();
-  const waiting = during.identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, intervalMs: 50, signal: controller.signal });
+  const waiting = during.identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), { intervalMs: 50, signal: controller.signal });
   setTimeout(() => controller.abort(), 20);
-  await assert.rejects(() => waiting, (e) => e instanceof IdentityIssuanceError && e.reason === 'cancelled');
+  await assert.rejects(() => waiting, (e) => e instanceof IdentityIssuanceError && e.concordiumReason === 'cancelled');
 });
 
 test('brief network or HTTP failures while polling are tolerated', async () => {
   const { identity, pollRequests } = identityWithProviderReplies([new Error('ECONNRESET'), { httpStatus: 503 }, issuedReply()]);
-  assert.equal((await identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, ...FAST })).maxAccounts, 200);
+  assert.equal((await identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), FAST)).maxAccounts, 200);
   assert.equal(pollRequests.length, 3);
 });
 
 test('repeated failures while polling are reported', async () => {
   const { identity } = identityWithProviderReplies([new Error('ECONNRESET'), { httpStatus: 503 }, new Error('ETIMEDOUT')]);
-  await assert.rejects(() => identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, ...FAST }), /ETIMEDOUT/);
+  await assert.rejects(() => identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), FAST), /ETIMEDOUT/);
 });
 
 test('an unexpected status from the provider is reported', async () => {
   const { identity } = identityWithProviderReplies([{ status: 'processing' }]);
-  await assert.rejects(() => identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, ...FAST }), /unexpected status: "processing"/);
+  await assert.rejects(() => identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), FAST), /unexpected status: "processing"/);
+});
+
+test('an issued identity in an unexpected format is the provider\'s error, and nothing is held', async () => {
+  const { identity } = identityWithProviderReplies([{ status: 'done', token: { identityObject: { value: {} } } }]);
+  await assert.rejects(() => identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), FAST), (e) =>
+    e instanceof IdentityIssuanceError && e.concordiumReason === 'provider-error' && e.reason === 'PROVIDER_ERROR' &&
+    /unexpected format/.test(e.message));
+  await assert.rejects(identity.exportIdentity(ISSUED_FOR), (e) => e.reason === 'IDENTITY_NOT_FOUND' && e.message === 'No identity is held for provider 0, identity 334563111: ' +
+    'collect it (completeVerification), recover it (recover or recoverIdentity) or import it (importIdentity) first.');
 });
 
 test('invalid inputs are rejected before any request', async () => {
   const cases = [
-    ['/api/v1/identity/abc', ISSUED_FOR, /codeUri must be an absolute HTTP\(S\) URL/],
-    [CODE_URI, { identityIndex: 0 }, /No identity request was started on this object: pass providerIndex/],
-    [CODE_URI, { providerIndex: -1 }, /providerIndex is required/],
-    [CODE_URI, { ...ISSUED_FOR, timeoutMs: 0 }, /timeoutMs must be a positive number/],
-    [CODE_URI, { ...ISSUED_FOR, intervalMs: -1 }, /intervalMs must be a positive number/],
+    [ISSUED_FOR, 'https://wallet.example/return#code_uri=%2Fapi%2Fv1%2Fidentity%2Fabc', {}, /code_uri is not an absolute HTTP\(S\) URL/],
+    [{ identityIndex: 0 }, replyWith(CODE_URI), {}, /An identity is referred to as \{ providerIndex, identityIndex \}/],
+    [{ providerIndex: -1, identityIndex: 0 }, replyWith(CODE_URI), {}, /providerIndex is required/],
+    [ISSUED_FOR, replyWith(CODE_URI), { timeoutMs: 0 }, /timeoutMs must be a positive number/],
+    [ISSUED_FOR, replyWith(CODE_URI), { intervalMs: -1 }, /intervalMs must be a positive number/],
   ];
-  for (const [codeUri, options, expected] of cases) {
+  for (const [ref, reply, options, expected] of cases) {
     const { identity, pollRequests } = identityWithProviderReplies([issuedReply()]);
-    await assert.rejects(() => identity.waitForIdentity(codeUri, options), expected);
+    await assert.rejects(() => identity.completeVerification(ref, reply, options), expected);
     assert.equal(pollRequests.length, 0);
   }
 });
 
-test('retrieveIdentity reads the callback and collects the identity', async () => {
+test('the reply is read from the full return address, then the identity is collected', async () => {
   const { identity } = identityWithProviderReplies([PENDING_REPLY, issuedReply()]);
   const callback = `http://localhost:4000/callback#code_uri=${encodeURIComponent(CODE_URI)}`;
-  assert.equal((await identity.retrieveIdentity(callback, { ...ISSUED_FOR, ...FAST })).validTo, '202709');
+  assert.deepEqual((await identity.completeVerification(ISSUED_FOR, callback, FAST)).validTo, monthEnd('202709'));
 });
 
-test("retrieveIdentity reports a provider's error reply without polling", async () => {
+test("a provider's error reply is reported without polling", async () => {
   const { identity, pollRequests } = identityWithProviderReplies([issuedReply()]);
   const error = encodeURIComponent(JSON.stringify({ error: { code: 'INVALID_REQUEST', detail: 'refused' } }));
-  await assert.rejects(() => identity.retrieveIdentity(`http://localhost:4000/callback#error=${error}`, ISSUED_FOR),
-    (e) => e instanceof IdentityIssuanceError && e.reason === 'provider-error' && e.code === 'INVALID_REQUEST');
+  await assert.rejects(() => identity.completeVerification(ISSUED_FOR, `http://localhost:4000/callback#error=${error}`),
+    (e) => e instanceof IdentityIssuanceError && e.concordiumReason === 'provider-error' && e.code === 'INVALID_REQUEST');
   assert.equal(pollRequests.length, 0);
 });
 
 test('dispose zeroes the identities held inside, and a disposed identity cannot wait', async () => {
   const { identity } = identityWithProviderReplies([issuedReply()]);
-  await identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, ...FAST });
+  await identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), FAST);
+  // Wiping the held bytes cannot be seen through the public API: this one test reads the held store directly.
   const held = identity._held._bytes.get(`${ISSUED_FOR.providerIndex}/${ISSUED_FOR.identityIndex}`);
   identity.dispose();
-  assert.ok(held.every((byte) => byte === 0));
-  assert.equal(identity._held.size, 0);
-  await assert.rejects(() => identity.waitForIdentity(CODE_URI, ISSUED_FOR), /This identity has been disposed/);
+  assert.deepEqual(held, new Uint8Array(held.length), 'every byte that held the identity is now 0');
+  await assert.rejects(() => identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI)), /The identity manager has been disposed/);
 });
 
-test('after createIdentityRequest, the callback address is all retrieveIdentity needs', async () => {
+test('startVerification gives the reference that completeVerification takes, with the reply', async () => {
   const { identity } = identityWithProviderReplies([PENDING_REPLY, issuedReply()]);
-  await identity.createIdentityRequest({ ...ISSUED_FOR, redirectUri: 'http://localhost:4000/callback' });
+  const started = await identity.startVerification({ provider: '0', identityIndex: ISSUED_FOR.identityIndex, returnUrl: 'http://localhost:4000/callback' });
+  assert.deepEqual(started.identity, ISSUED_FOR);
   const callback = `http://localhost:4000/callback#code_uri=${encodeURIComponent(CODE_URI)}`;
-  const summary = await identity.retrieveIdentity(callback, FAST);
-  assert.deepEqual({ providerIndex: summary.providerIndex, identityIndex: summary.identityIndex }, ISSUED_FOR);
-  assert.equal(identity._issuance.requestAwaitingIdentity, null, 'the request no longer awaits its identity');
+  const summary = await identity.completeVerification(started.identity, callback, FAST);
+  assert.deepEqual(summary.identity, ISSUED_FOR);
 });
 
-test('without a request started on the object, the numbers must be given', async () => {
+test('the reference is always needed: there is no remembered request to fall back on', async () => {
   const { identity, pollRequests } = identityWithProviderReplies([issuedReply()]);
-  await assert.rejects(() => identity.waitForIdentity(CODE_URI, FAST), /No identity request was started on this object/);
+  await identity.startVerification({ provider: '0', identityIndex: ISSUED_FOR.identityIndex, returnUrl: 'http://localhost:4000/callback' });
+  await assert.rejects(() => identity.completeVerification(undefined, replyWith(CODE_URI)), (e) =>
+    e.name === 'ValueError' && /An identity is referred to as \{ providerIndex, identityIndex \}/.test(e.message));
   assert.equal(pollRequests.length, 0);
 });
 
-test('after a rejection, the request no longer awaits its identity', async () => {
+test("a rejection by the provider, after verification started, is reported with the provider's words", async () => {
   // the testnet provider's reply when verification fails
   const { identity } = identityWithProviderReplies([PENDING_REPLY, { status: 'error', token: null, detail: 'Identity object has failed' }]);
-  await identity.createIdentityRequest({ ...ISSUED_FOR, redirectUri: 'http://localhost:4000/callback' });
+  const started = await identity.startVerification({ provider: '0', identityIndex: ISSUED_FOR.identityIndex, returnUrl: 'http://localhost:4000/callback' });
   const callback = `http://localhost:4000/callback#code_uri=${encodeURIComponent(CODE_URI)}`;
-  await assert.rejects(() => identity.retrieveIdentity(callback, FAST),
-    (e) => e instanceof IdentityIssuanceError && e.reason === 'rejected' && e.detail === 'Identity object has failed');
-  assert.equal(identity._issuance.requestAwaitingIdentity, null);
-  await assert.rejects(() => identity.retrieveIdentity(callback, FAST), /No identity request was started on this object/);
+  await assert.rejects(() => identity.completeVerification(started.identity, callback, FAST),
+    (e) => e instanceof IdentityIssuanceError && e.concordiumReason === 'rejected' && e.detail === 'Identity object has failed');
 });
 
-test("after the provider's error reply, the request no longer awaits its identity", async () => {
+test("the provider's error reply (as for proofs that do not verify) is reported without polling", async () => {
   const { identity, pollRequests } = identityWithProviderReplies([issuedReply()]);
-  await identity.createIdentityRequest({ ...ISSUED_FOR, redirectUri: 'http://localhost:4000/callback' });
-  // as the testnet provider replies to a request whose proofs do not verify
-  await assert.rejects(() => identity.retrieveIdentity('http://localhost:4000/callback#error=Invalid%20proofs', FAST),
-    (e) => e instanceof IdentityIssuanceError && e.reason === 'provider-error' && e.detail === 'Invalid proofs');
-  assert.equal(identity._issuance.requestAwaitingIdentity, null);
+  const started = await identity.startVerification({ provider: '0', identityIndex: ISSUED_FOR.identityIndex, returnUrl: 'http://localhost:4000/callback' });
+  await assert.rejects(() => identity.completeVerification(started.identity, 'http://localhost:4000/callback#error=Invalid%20proofs', FAST),
+    (e) => e instanceof IdentityIssuanceError && e.concordiumReason === 'provider-error' && e.detail === 'Invalid proofs');
   assert.equal(pollRequests.length, 0);
-});
-
-test("an error reply for other numbers leaves the request awaiting its identity", async () => {
-  const { identity } = identityWithProviderReplies([issuedReply()]);
-  await identity.createIdentityRequest({ providerIndex: 0, identityIndex: 7, redirectUri: 'http://localhost:4000/callback' });
-  await assert.rejects(() => identity.retrieveIdentity('http://localhost:4000/callback#error=Invalid%20proofs',
-    { providerIndex: 0, identityIndex: 8 }), /Invalid proofs/);
-  assert.deepEqual(identity._issuance.requestAwaitingIdentity, { providerIndex: 0, identityIndex: 7 });
-});
-
-test('numbers given explicitly take precedence over the request awaiting its identity', async () => {
-  const { identity } = identityWithProviderReplies([issuedReply()]);
-  await identity.createIdentityRequest({ providerIndex: 0, identityIndex: 7, redirectUri: 'http://localhost:4000/callback' });
-  // the recorded identity is for identity index 334563111, not the awaiting 7
-  assert.equal((await identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, ...FAST })).identityIndex, ISSUED_FOR.identityIndex);
-  await assert.rejects(() => identity.waitForIdentity(CODE_URI, FAST), /does not belong to this wallet for provider 0, identity 7/);
 });

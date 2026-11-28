@@ -22,8 +22,8 @@
  *                                   and checks it is this seed's
  *                                6. keeps it (exported), and forgets the saved reply
  *
- * Testnet, with Concordium's test provider (index 0): its page shows a form with made-up details instead of asking
- * for documents. Settings:
+ * Testnet, with Concordium's test provider (index 0): its page takes made-up test details instead of documents
+ * (press Fill random test values, then Create test identity). Settings:
  *   SEED_PHRASE      the wallet's seed phrase (default: a public demonstration phrase)
  *   PROVIDER_INDEX   identity provider index on the network (default 0)
  *   IDENTITY_INDEX   the wallet's identity number with that provider (default: the next free one)
@@ -32,7 +32,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  ConcordiumIdentity,
+  IdentityManagerConcordium,
   IdentityIssuanceError,
   CONCORDIUM_TESTNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
@@ -55,7 +55,7 @@ const pendingFile = join(folder, 'pending-identity.json');
 const identityProviders = await (await fetch('https://wallet-proxy.testnet.concordium.com/v2/ip_info')).json();
 const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
 const config = { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node };
-const identity = new ConcordiumIdentity(seedPhrase, config);
+const identity = new IdentityManagerConcordium(seedPhrase, config);
 
 const cancel = new AbortController();
 process.once('SIGINT', () => cancel.abort()); // Ctrl+C stops a wait cleanly
@@ -66,12 +66,12 @@ try {
     const providerIndex = Number(process.env.PROVIDER_INDEX ?? 0);
     const identityIndex = process.env.IDENTITY_INDEX !== undefined
       ? Number(process.env.IDENTITY_INDEX)
-      : await identity.nextIdentityIndex({ providerIndex });
+      : await identity.nextIdentityIndex(providerIndex);
 
     // 1. Build the request, with the built-in listener as the return address (a desktop app; a phone app would
     //    use its own address, see the integration guide, chapter 3).
     const listener = await listenForIdentityCallback({ signal: cancel.signal });
-    const { issuanceUrl } = await identity.createIdentityRequest({ providerIndex, identityIndex, redirectUri: listener.redirectUri });
+    const { url: issuanceUrl } = await identity.startVerification({ provider: providerIndex, identityIndex, returnUrl: listener.redirectUri });
     console.log(`Part 1. Identity number ${identityIndex} with provider ${providerIndex}.`);
     console.log('1. Open this link in a browser to verify (Ctrl+C to cancel):\n');
     console.log(issuanceUrl, '\n');
@@ -80,12 +80,11 @@ try {
     console.log('2. Waiting for the provider to send the browser back...');
     const callbackUrl = await listener.callback;
 
-    // 3. Read the provider's reply (no network call) and save it, with the numbers the request was made for: a
-    //    fresh start needs all three. Keep it private, like the identity: whoever has the code_uri can read the
-    //    person's details from the provider. Here it is a file readable only by its owner.
-    const { codeUri } = identity.parseIdentityCallback(callbackUrl);
+    // 3. Save the provider's reply (the address the browser came back to) with the identity's reference: a fresh
+    //    start needs both. Keep it private, like the identity: whoever has the reply can read the person's details
+    //    from the provider. Here it is a file readable only by its owner.
     mkdirSync(folder, { recursive: true });
-    writeFileSync(pendingFile, JSON.stringify({ codeUri, providerIndex, identityIndex }), { mode: 0o600 });
+    writeFileSync(pendingFile, JSON.stringify({ reply: callbackUrl, identity: { providerIndex, identityIndex } }), { mode: 0o600 });
     console.log(`3. Back from the provider. Its reply is saved in ${pendingFile}.`);
     console.log('\nThe app now stops before collecting the identity, as if the user had closed it.');
     console.log('Start it again with: npm run example:resume-after-restart -- resume');
@@ -98,14 +97,15 @@ try {
     } catch {
       throw new Error(`Nothing saved in ${pendingFile}: run part 1 first (npm run example:resume-after-restart).`);
     }
-    const { codeUri, providerIndex, identityIndex } = pending;
+    const { reply, identity: reference } = pending;
+    const { providerIndex, identityIndex } = reference;
     console.log(`Part 2, a fresh start. A verification is waiting: provider ${providerIndex}, identity ${identityIndex}.`);
 
     // 5. Collect the identity. This object did not make the request, so it is told which identity the request was
     //    for; it works the keys out again from the seed phrase and checks the identity was issued to them. If the
     //    provider is still checking, it waits (up to 15 minutes by default; set timeoutMs to change it).
     console.log('5. Collecting the identity from the provider...');
-    const summary = await identity.waitForIdentity(codeUri, { providerIndex, identityIndex, signal: cancel.signal });
+    const summary = await identity.completeVerification(reference, reply, { signal: cancel.signal });
     console.log('   Identity issued:', summary);
 
     // 6. Keep the identity, then forget the saved reply: it is no longer needed. The exported text is NOT encrypted (it
@@ -116,11 +116,11 @@ try {
     console.log(`6. Kept in ${file} (plain text: a real wallet uses secure storage); the saved reply is deleted.`);
   }
 } catch (e) {
-  if (e instanceof IdentityIssuanceError && (e.reason === 'timeout' || e.reason === 'cancelled')) {
+  if (e instanceof IdentityIssuanceError && (e.concordiumReason === 'timeout' || e.concordiumReason === 'cancelled')) {
     // Not a failure of the verification: the saved reply is kept, so a later start can wait again.
-    console.error(`\nStopped waiting (${e.reason}). The saved reply is kept: run part 2 again later.`);
+    console.error(`\nStopped waiting (${e.concordiumReason}). The saved reply is kept: run part 2 again later.`);
   } else if (e instanceof IdentityIssuanceError) {
-    console.error(`\nNo identity (${e.reason}): ${e.message}`);
+    console.error(`\nNo identity (${e.concordiumReason}): ${e.message}`);
   } else {
     console.error('\nFailed:', e.message);
   }

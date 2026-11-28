@@ -70,10 +70,11 @@ npm install
 npm run android
 ```
 
-1. `pack-packages` packs the identity package from this repository into `./packages`, so the app installs it the
-   way it would install the published package.
-2. `npm install` installs the app's packages, the identity package among them. Run both again whenever the identity
-   package changes.
+1. `pack-packages` packs the identity package from this repository into `./packages` and installs that file in the
+   app, so the app uses it the way it would use the published package. Run it again whenever the identity package
+   changes: it replaces the copy installed before (a plain `npm install` would keep the old one, as the packed file
+   keeps its name).
+2. `npm install` installs the app's other packages.
 3. `npm run android` builds the app, installs it on the emulator or phone, starts Metro and opens the app. The first
    build takes a few minutes; later ones are quicker.
 
@@ -124,7 +125,7 @@ deleted).
 The app gives the provider a **return address** of its own (`RETURN_ADDRESS` in `src/concordium.js`):
 
 ```js
-const { issuanceUrl } = await identity.createIdentityRequest({ providerIndex, identityIndex, redirectUri: RETURN_ADDRESS });
+const { url, identity: reference } = await identity.startVerification({ provider: provider.index, returnUrl: RETURN_ADDRESS });
 // RETURN_ADDRESS = 'concordiumwdkexample://identity/return'  (the app's own scheme, see "scheme" in app.json)
 ```
 
@@ -136,9 +137,8 @@ concordiumwdkexample://identity/return#code_uri=https://…
 
 A browser never sends the part after `#` anywhere, so the app reads the address itself. The WebView asks the app
 before it opens any page (`onShouldStartLoadWithRequest` in `src/ProviderPage.js`): the provider's own pages load as
-usual; the return address is caught, handed to the app, and never loaded. The app then reads the reply with
-`parseIdentityCallback` (no network call), keeps it in secure storage, and collects the identity with
-`waitForIdentity`.
+usual; the return address is caught, handed to the app, and never loaded. The app keeps the reply with the reference in
+secure storage (so a restart can carry on), and collects the identity with `completeVerification`.
 
 ```js
 const watch = (request) => {
@@ -159,7 +159,7 @@ module (`modules/concordium-native`): Kotlin that calls the library, and `index.
 arguments and result the package expects. See the package README, *"Phones: plugging in faster cryptography"*.
 
 ```js
-const identity = new ConcordiumIdentity(seedPhrase, config, { cryptography: nativeConcordiumCryptography });
+const identity = new IdentityManagerConcordium(seedPhrase, { ...config, cryptography: nativeConcordiumCryptography });
 ```
 
 | Step | Runs in |

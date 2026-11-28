@@ -20,11 +20,11 @@
  *   5. Alice closes her account: her record and her seed phrase are deleted; nothing of her identity is left
  *
  * Read-only on testnet: step 1 asks the testnet provider for an identity it issued earlier to the public
- * demonstration phrase ("Alice"). In a real server, step 1 is the end of verification (retrieveIdentity, chapter 3
+ * demonstration phrase ("Alice"). In a real server, step 1 is the end of verification (completeVerification, chapter 3
  * of the integration guide).
  */
 import {
-  ConcordiumIdentity,
+  IdentityManagerConcordium,
   IdentityStorageError,
   CONCORDIUM_TESTNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
@@ -56,11 +56,11 @@ const config = { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node 
  * Do some work for one user with an identity object made from their seed phrase, then wipe it.
  * @template T
  * @param {string} userId
- * @param {(identity: ConcordiumIdentity) => Promise<T>} work  what to do with the user's identity object
+ * @param {(identity: IdentityManagerConcordium) => Promise<T>} work  what to do with the user's identity object
  * @returns {Promise<T>}
  */
 async function asUser(userId, work) {
-  const identity = new ConcordiumIdentity(keyVault.get(userId), config);
+  const identity = new IdentityManagerConcordium(keyVault.get(userId), config);
   try {
     return await work(identity);
   } finally {
@@ -75,7 +75,7 @@ try {
   const exported = await asUser('alice', async (identity) => {
     const summary = await identity.recoverIdentity(which);
     if (!summary) throw new Error('The provider did not return the identity.');
-    console.log(`   provider ${summary.providerIndex}, identity ${summary.identityIndex}, valid until ${summary.validTo}`);
+    console.log(`   provider ${summary.identity.providerIndex}, identity ${summary.identity.identityIndex}, valid until ${summary.validTo.toISOString().slice(0, 7)}`);
     // 2. Export it as text for the server to keep (NOT encrypted: it holds her details).
     return identity.exportIdentity(which);
   });
@@ -95,7 +95,7 @@ try {
   // 3. A later request for Alice (say, a website asks her to prove her age): read her text back.
   console.log('\n3. A later request for Alice: with her own seed phrase, her text is taken back');
   const summary = await asUser('alice', (identity) => identity.importIdentity(users.get('alice').concordiumIdentity));
-  console.log(`   ✔ provider ${summary.providerIndex}, identity ${summary.identityIndex}: ready to use`);
+  console.log(`   ✔ provider ${summary.identity.providerIndex}, identity ${summary.identity.identityIndex}: ready to use`);
 
   // 4. A mix-up (a bug, or someone copying records): Alice's text ends up in Bob's record.
   console.log('\n4. A mix-up: Alice\'s text is put in Bob\'s record');
@@ -105,7 +105,7 @@ try {
     console.log('   ✖ Bob\'s wallet took it (this should not happen)');
   } catch (e) {
     if (!(e instanceof IdentityStorageError)) throw e;
-    console.log(`   ✔ refused (${e.reason}): it is not Bob's seed phrase's identity, so it cannot be used as his`);
+    console.log(`   ✔ refused (${e.concordiumReason}): it is not Bob's seed phrase's identity, so it cannot be used as his`);
   }
   users.get('bob').concordiumIdentity = null; // put it right
 

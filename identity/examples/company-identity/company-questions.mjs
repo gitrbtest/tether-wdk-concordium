@@ -13,7 +13,7 @@
  * Settings (optional): SEED_PHRASE, the person wallet's seed phrase (default: a public demonstration phrase; its
  * identity 1, with provider 0, is a person's).
  */
-import { ConcordiumIdentity, IdentityProviders, ProofError, describeProofRequest, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium, ProofError, describeProofRequest, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
 import { randomBytes } from 'node:crypto';
 import * as sdk from '@concordium/web-sdk';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
@@ -34,9 +34,11 @@ function unrecordedQuestion(providers, build) {
 }
 
 const identityProviders = await (await fetch('https://wallet-proxy.testnet.concordium.com/v2/ip_info')).json();
+const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
+const person = new IdentityManagerConcordium(process.env.SEED_PHRASE || DEMO_PHRASE, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
 
 // 1. The bank's question: whose identities it accepts (the Business ID providers), and what it asks.
-const companyProviders = (await new IdentityProviders(identityProviders).list()).filter((p) => p.kind === 'company').map((p) => p.index);
+const companyProviders = (await person.getProviders()).filter((p) => p.kind === 'company').map((p) => Number(p.id));
 console.log('1. The bank asks, of identities from provider(s)', companyProviders.join(', '), '(Business ID):');
 const question = unrecordedQuestion(companyProviders, (b) => b.addMembership('legalCountry', EU).revealAttribute('lei').revealAttribute('legalName'));
 
@@ -46,26 +48,24 @@ for (const ask of describeProofRequest(question)[0].asks) console.log(`   "${ask
 
 // 3. The same question reaching a person's wallet: it is refused before anything is built, saying what is missing.
 console.log('\n3. The same question, sent to a person\'s wallet:');
-const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
-const person = new ConcordiumIdentity(process.env.SEED_PHRASE || DEMO_PHRASE, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
 try {
   const which = { providerIndex: 0, identityIndex: 1 };
   await person.recoverIdentity(which);
-  const accounts = await person.accountsThatCanAnswer({ ...which, request: question });
+  const accounts = await person.accountsThatCanAnswer(which, question);
   console.log(`   accounts that can answer: ${accounts.length}`);
   try {
     // A person's identity, and a question that only accepts Business ID providers: the provider is refused first.
-    await person.prove({ ...which, request: question });
+    await person.prove(which, question);
   } catch (e) {
     if (!(e instanceof ProofError)) throw e;
-    console.log(`   ✖ refused (${e.reason}): ${e.message}`);
+    console.log(`   ✖ refused (${e.concordiumReason}): ${e.message}`);
   }
   // Even a question accepting this person's provider is refused: the identity has no company details.
   try {
-    await person.prove({ ...which, request: unrecordedQuestion([0], (b) => b.revealAttribute('lei')) });
+    await person.prove(which, unrecordedQuestion([0], (b) => b.revealAttribute('lei')));
   } catch (e) {
     if (!(e instanceof ProofError)) throw e;
-    console.log(`   ✖ refused (${e.reason}): ${e.message}`);
+    console.log(`   ✖ refused (${e.concordiumReason}): ${e.message}`);
   }
 } finally {
   person.dispose();

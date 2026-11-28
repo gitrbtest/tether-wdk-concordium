@@ -26,8 +26,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ConcordiumIdentity, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
-import { liveTestnetConfig } from '../../helpers.mjs';
+import { IdentityManagerConcordium, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import { liveTestnetConfig, identitySummary } from '../../helpers.mjs';
 
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECORDED = { providerIndex: 0, identityIndex: 334563111 };
@@ -36,18 +36,18 @@ const recorded = () => JSON.parse(readFileSync(new URL('../../fixtures/identity-
 
 // Steps 1-3. Read-only.
 test('recovery: the recorded identity comes back from the testnet provider, with its account 0', async () => {
-  const identity = new ConcordiumIdentity(PHRASE, await liveTestnetConfig()); // a new phone: only the seed
+  const identity = new IdentityManagerConcordium(PHRASE, await liveTestnetConfig()); // a new phone: only the seed
   try {
     const summary = await identity.recoverIdentity(RECORDED);
     assert.ok(summary, 'the provider returned the identity');
     const issued = recorded().value.attributeList;
-    assert.deepEqual(summary, {
-      ...RECORDED, createdAt: issued.createdAt, validTo: issued.validTo, maxAccounts: issued.maxAccounts,
-    }, 'the same identity as the one recorded when it was issued');
+    assert.deepEqual(summary, identitySummary(RECORDED, {
+      createdAt: issued.createdAt, validTo: issued.validTo, maxAccounts: issued.maxAccounts,
+    }), 'the same identity as the one recorded when it was issued');
 
     // Held, so it can be exported, and a new wallet object imports it back.
     const kept = await identity.exportIdentity(RECORDED);
-    const restarted = new ConcordiumIdentity(PHRASE, await liveTestnetConfig());
+    const restarted = new IdentityManagerConcordium(PHRASE, await liveTestnetConfig());
     assert.deepEqual(await restarted.importIdentity(kept), summary);
     restarted.dispose();
 
@@ -60,7 +60,7 @@ test('recovery: the recorded identity comes back from the testnet provider, with
 
 // Step 4. Read-only.
 test('recovery: an identity number never issued for this seed comes back as null', async () => {
-  const identity = new ConcordiumIdentity(PHRASE, await liveTestnetConfig());
+  const identity = new IdentityManagerConcordium(PHRASE, await liveTestnetConfig());
   try {
     // 334563110: one below the recorded identity; never issued for this phrase (checked 2 Nov 2026).
     assert.equal(await identity.recoverIdentity({ providerIndex: 0, identityIndex: 334563110 }), null);

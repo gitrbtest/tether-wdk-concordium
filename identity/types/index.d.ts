@@ -1,7 +1,9 @@
 // Type definitions for @concordium/wdk-identity-concordium
 //
-// Identity companion for @concordium/wdk-wallet-concordium. The public API is
-// declared here as each capability lands.
+// Concordium's identity module for WDK: IdentityManagerConcordium and IdentityProtocolConcordium, behind the identity
+// interfaces proposed for WDK (@tetherto/wdk-wallet's IdentityManager and IdentityProtocol).
+import IdentityManager, { IdentityError, type IdentityProvider as WdkIdentityProvider, type VerificationStart } from '@tetherto/wdk-wallet/identity';
+import { IdentityProtocol, type ProofRequestDescription } from '@tetherto/wdk-wallet/protocols';
 
 /** Configuration for the identity package. */
 export interface IdentityConfig {
@@ -20,7 +22,7 @@ export interface IdentityConfig {
   /**
    * The identity provider list, which the wallet passes in (the package does not fetch it): the wallet-proxy's
    * /v2/ip_info shape, e.g. `await (await fetch('https://wallet-proxy.testnet.concordium.com/v2/ip_info')).json()`. Checked when the
-   * ConcordiumIdentity is created; a list in the wrong shape is refused, naming the field.
+   * IdentityManagerConcordium is created; a list in the wrong shape is refused, naming the field.
    */
   identityProviders: IdentityProviderEntry[];
 }
@@ -61,39 +63,29 @@ export const CONCORDIUM_MAINNET_IDENTITY_CONFIG: Readonly<IdentityConfigPreset>;
 /** Public testnet preset (add identityProviders and node). */
 export const CONCORDIUM_TESTNET_IDENTITY_CONFIG: Readonly<IdentityConfigPreset>;
 
-/** An identity provider in the list. */
-export interface IdentityProviderSummary {
-  /** The provider's index (ipIdentity): an identifier assigned per network, not a list position. */
-  index: number;
-  name: string;
-  /** Its display name, e.g. 'Global FinReg (Business ID)'; null if not published. */
-  display: string | null;
+/** A provider the user can verify with, as getProviders gives it: WDK's IdentityProvider, plus kind. */
+export interface ConcordiumIdentityProvider extends WdkIdentityProvider {
   /**
    * 'company' for a provider that issues company identities (Business ID), otherwise 'person'. Inferred from what it
    * publishes (its display name mentions Business ID, or its issuance address ends with /company): Concordium
    * documents no field for it. Company providers are in the wallet-proxy's /v2/ip_info, not in /v1/ip_info.
    */
   kind: 'person' | 'company';
-  /** Where identity verification starts, exactly as published; null if not published. */
-  issuanceStart: string | null;
-  /** Where an issued identity is recovered from the seed, exactly as published; null if not published. */
-  recoveryStart: string | null;
 }
 
-/** A provider with the keys and anonymity revokers an identity request is built from. */
-export interface IdentityProvider extends IdentityProviderSummary {
-  ipInfo: unknown;
-  arsInfos: Record<string, unknown>;
-}
+/**
+ * The package's errors are WDK's IdentityError: `reason` is WDK's (the same for every chain), and `concordiumReason`
+ * says more precisely what happened on Concordium.
+ */
 
 /** Thrown when an identity provider is not published on the network, or its published data is incomplete. */
-export class IdentityProviderError extends Error {
+export class IdentityProviderError extends IdentityError {
   providerIndex?: number;
 }
 
 /** Thrown when an identity is not issued: the provider reported an error, rejected it, or the wait timed out or was cancelled. */
-export class IdentityIssuanceError extends Error {
-  reason: 'provider-error' | 'rejected' | 'timeout' | 'cancelled' | 'not-genuine';
+export class IdentityIssuanceError extends IdentityError {
+  concordiumReason: 'provider-error' | 'rejected' | 'timeout' | 'cancelled' | 'not-genuine' | 'not-yours';
   /** The provider's error code, if it gave one. */
   code?: string;
   /** The provider's explanation, if it gave one. */
@@ -103,11 +95,11 @@ export class IdentityIssuanceError extends Error {
 /**
  * Thrown when an identity cannot be recovered from its provider. If the provider has no such identity, recovery returns null instead of throwing.
  */
-export class IdentityRecoveryError extends Error {
+export class IdentityRecoveryError extends IdentityError {
   /** provider-error: the provider answered with an error or not an identity; not-yours: the identity does not belong
  *  to this seed; network: the provider could not be reached; node: finding accounts, the Concordium node could not be asked;
  *  cancelled: the AbortSignal fired. */
-  reason: 'provider-error' | 'not-yours' | 'not-genuine' | 'network' | 'node' | 'cancelled';
+  concordiumReason: 'provider-error' | 'not-yours' | 'not-genuine' | 'network' | 'node' | 'cancelled';
   /** The provider's HTTP status, for provider-error. */
   status?: number;
   /** The provider's explanation, if it gave one. */
@@ -117,18 +109,18 @@ export class IdentityRecoveryError extends Error {
 /**
  * Thrown when importIdentity cannot take an exported identity back.
  */
-export class IdentityStorageError extends Error {
+export class IdentityStorageError extends IdentityError {
   /** unreadable: not an exported identity, for another network, changed or damaged, or an unknown format version.
    *  not-yours: an exported identity that does not belong to this wallet's seed phrase.
    *  not-genuine: its provider's signature does not fit it (changed since it was issued, or forged). */
-  reason: 'unreadable' | 'not-yours' | 'not-genuine';
+  concordiumReason: 'unreadable' | 'not-yours' | 'not-genuine';
 }
 
 /**
  * Thrown when an account is not created from an identity. The first three reasons are found before
  * anything is sent; the others while sending the credential and waiting for the account.
  */
-export class AccountCreationError extends Error {
+export class AccountCreationError extends IdentityError {
   /**
    * identity-expired: the identity's validTo month has passed (verify again for a new identity).
    * max-accounts: credNumber is not below the identity's maxAccounts.
@@ -137,77 +129,34 @@ export class AccountCreationError extends Error {
    * expired: the credential was not included on chain before its expiry time.
    * timeout: the wait ended before the account was final; it may still be created (call createAccount again).
    * cancelled: the wait was cancelled; if the credential was already sent, the account may still be created.
-   * node: the Concordium node could not be asked, or answered unexpectedly (`detail` has what it said).
+   * outcome-unknown: the credential was sent, or sending it failed without the node refusing it, and then the node
+   *   could not be asked or answered unexpectedly; the account may still be created (call createAccount again).
+   * node: the Concordium node could not be asked before anything was sent (`detail` has what it said).
    */
-  reason: 'identity-expired' | 'max-accounts' | 'unknown-attribute'
-    | 'rejected' | 'expired' | 'timeout' | 'cancelled' | 'node';
+  concordiumReason: 'identity-expired' | 'max-accounts' | 'unknown-attribute'
+    | 'rejected' | 'expired' | 'timeout' | 'cancelled' | 'outcome-unknown' | 'node';
   /** The account concerned, when known. */
   address?: string;
-  /** The credential's transaction hash, once built. */
+  /** The credential's transaction hash, known before it is sent. */
   transactionHash?: string;
   /** More about the reason, e.g. the node's words, or the unknown attribute's name. */
   detail?: string;
 }
 
-/** The identity providers in the list the wallet passes in. */
-export class IdentityProviders {
-  /**
-   * The providers in the list the wallet passes in (the package does not fetch it). Used on its own, it does not
-   * check the list against the chain; ConcordiumIdentity does, on first use (a provider whose keys differ from the
-   * chain's record is refused there).
-   * @throws {Error} If the list is missing, empty, or not in the /v2/ip_info (or /v1/ip_info) shape (the message names the field).
-   */
-  constructor(identityProviders: IdentityProviderEntry[]);
-  /** Every identity provider in the list. */
-  list(): Promise<IdentityProviderSummary[]>;
-  /**
-   * One identity provider by its index.
-   * @throws {IdentityProviderError} If no provider with this index is in the list.
-   */
-  get(index: number): Promise<IdentityProvider>;
-}
-
-/** Options for starting identity verification with a provider. */
-export interface CreateIdentityRequestOptions {
-  /** The provider's index on this network (see IdentityProviders). */
-  providerIndex: number;
-  /** Which of the wallet's identities with this provider (0, 1, 2 …; no default: nextIdentityIndex gives a new one). */
-  identityIndex: number;
-  /** Absolute URL the provider sends the browser to when verification finishes; passed on exactly as given. */
-  redirectUri: string;
-}
-
-/** The link that opens the provider's verification page, and the identity it is for. */
-export interface IdentityRequest {
-  issuanceUrl: string;
-  providerIndex: number;
-  identityIndex: number;
-}
-
-/** Options for collecting an issued identity. */
-export interface WaitForIdentityOptions {
-  /** The provider the identity request was made to. Defaults to that of the last createIdentityRequest on this object. */
-  providerIndex?: number;
-  /** The identity index the request was made for. Required with providerIndex; both default to the last createIdentityRequest on this object. */
-  identityIndex?: number;
-  /** Give up after this many milliseconds. Defaults to 15 minutes. */
-  timeoutMs?: number;
-  /** Milliseconds between polls of the provider. Defaults to 3000. */
-  intervalMs?: number;
-  /** Cancels the wait. */
-  signal?: AbortSignal;
-}
-
-/** What is returned about a collected identity: no personal data. */
+/** What is returned about an identity (WDK's IdentitySummary, plus maxAccounts): no personal data. */
 export interface IdentitySummary {
-  providerIndex: number;
-  identityIndex: number;
-  /** When the provider issued the identity (YYYYMM). */
-  createdAt: string;
-  /** When the identity expires (YYYYMM). */
-  validTo: string;
+  /** The identity's reference, as the other methods take it. */
+  identity: IdentityRef;
+  /** The provider that issued it (its index, as getProviders' ids). */
+  provider: string;
+  /** When the provider issued it (the start of its month). */
+  createdAt?: Date;
+  /** When it stops being valid (the end of its validTo month). */
+  validTo?: Date;
   /** How many accounts may be created from this identity. */
   maxAccounts: number;
+  /** Its accounts, from recover(). */
+  accounts?: Array<{ path: string; address: string }>;
 }
 
 /** Which identity: the provider and the wallet's identity number with it. */
@@ -219,29 +168,25 @@ export interface IdentityRef {
 /** Options for exportIdentity: which identity. */
 export type ExportIdentityOptions = IdentityRef;
 
-/** Options for ConcordiumIdentity.recoverIdentity. */
-export interface RecoverIdentityOptions {
-  /** The provider that issued the identity. */
-  providerIndex: number;
-  /** Which of the wallet's identities with this provider (no default). */
-  identityIndex: number;
-  /** Cancels the request. */
+/** Options for completeVerification: the wait for the provider. */
+export interface CompleteVerificationOptions {
+  /** Give up after this many milliseconds (default: 900000, 15 minutes). */
+  timeoutMs?: number;
+  /** Milliseconds between asking the provider (default: 3000). */
+  intervalMs?: number;
+  /** Cancels the wait. */
   signal?: AbortSignal;
 }
 
-/** Options for ConcordiumIdentity.findAccounts. */
-export interface FindAccountsOptions {
-  /** The provider that issued the identity. */
-  providerIndex: number;
-  /** Which of the wallet's identities with this provider (no default). */
-  identityIndex: number;
-  /** Stop after this many missing account numbers in a row (default 3). */
+/** Options for a search on chain or with a provider (findAccounts, nextIdentityIndex, nextCredNumber, accountsThatCanAnswer). */
+export interface SearchOptions {
+  /** Stop after this many missing numbers in a row (default: 3). */
   gap?: number;
   /** Cancels the search. */
   signal?: AbortSignal;
 }
 
-/** An account found on chain by ConcordiumIdentity.findAccounts. */
+/** An account found on chain by IdentityManagerConcordium.findAccounts. */
 export interface FoundAccount {
   /** The account number under the identity (0, 1, 2 …). */
   credNumber: number;
@@ -251,7 +196,7 @@ export interface FoundAccount {
   path: string;
 }
 
-/** Options for ConcordiumIdentity.recoverAll. */
+/** Options for IdentityManagerConcordium.recoverAll. */
 export interface RecoverAllOptions {
   /** Only these providers (default: every provider that publishes a recovery address). */
   providerIndexes?: number[];
@@ -263,7 +208,7 @@ export interface RecoverAllOptions {
   signal?: AbortSignal;
 }
 
-/** What ConcordiumIdentity.recoverAll found. */
+/** What IdentityManagerConcordium.recoverAll found. */
 export interface RecoverAllResult {
   /** Every identity got back (held, ready for exportIdentity), with its accounts; accounts is null if they could not be looked up. */
   identities: Array<{ providerIndex: number; identityIndex: number; summary: IdentitySummary; accounts: FoundAccount[] | null }>;
@@ -272,9 +217,9 @@ export interface RecoverAllResult {
 }
 
 /** Options for creating an account from a held identity. */
-export interface CreateAccountOptions extends IdentityRef {
-  /** Which account under this identity: 0, 1, 2… below the identity's maxAccounts. No default: nextCredNumber gives the number for a new account. */
-  credNumber: number;
+export interface CreateAccountOptions {
+  /** Which account under this identity: 0, 1, 2… below the identity's maxAccounts. Default: the next free one (as nextCredNumber gives it). */
+  index?: number;
   /**
    * Attribute names to show publicly on the account, e.g. ['countryOfResidence']. Defaults to none:
    * nothing about the person is revealed. Revealed values are public on chain.
@@ -322,7 +267,7 @@ export interface ConcordiumKeyDerivation {
 }
 
 /**
- * The heavy cryptography steps, the plug-in point of ConcordiumIdentity (option `cryptography`). Each has the name, the
+ * The heavy cryptography steps, the plug-in point of IdentityManagerConcordium (option `cryptography`). Each has the name, the
  * arguments and the result of the Concordium SDK function it stands in for (see sdkCryptography); any step may answer with a
  * promise, as native calls do. A wallet provides all or some of them; the others stay with the SDK.
  */
@@ -354,73 +299,68 @@ export const CRYPTOGRAPHY_STEPS: readonly (keyof ConcordiumCryptography)[];
 /** 'unavailable': what a phone plug-in gives as verifyPresentationV1 when it cannot check proofs. */
 export const SIGNATURE_CHECK_UNAVAILABLE: 'unavailable';
 
-export class ConcordiumIdentity {
+/**
+ * The identity manager's configuration: the identity configuration, plus `fetch` (HTTP implementation, defaults to the
+ * global fetch) and `cryptography` (the heavy cryptography steps to use instead of Concordium's JavaScript SDK, all or
+ * some of them, e.g. Concordium's native library on a phone with React Native; see ConcordiumCryptography).
+ */
+export type ConcordiumIdentityManagerConfig = IdentityConfig & { fetch?: typeof fetch; cryptography?: Partial<ConcordiumCryptography> };
+
+/**
+ * Concordium's identity manager for WDK: `wdk.registerIdentity('concordium', IdentityManagerConcordium, config)`
+ * (WDK passes its seed). The identity interface proposed for WDK, plus Concordium's own steps.
+ */
+export default class IdentityManagerConcordium extends IdentityManager {
   /**
-   * @param seed The wallet's BIP-39 seed phrase, or its 64-byte seed.
-   * @param config e.g. CONCORDIUM_TESTNET_IDENTITY_CONFIG; use the same key derivation as the wallet package.
+   * @param seed The wallet's BIP-39 seed phrase, or its 64-byte seed (WDK passes its own).
+   * @param config e.g. { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node }; use the same key derivation as the wallet package.
+   * @throws {ValueError} If the seed or the configuration is not valid.
    */
+  constructor(seed: string | Uint8Array, config: ConcordiumIdentityManagerConfig);
+  /** The identity providers, checked against the chain's record. */
+  getProviders(): Promise<ConcordiumIdentityProvider[]>;
+  /** Starts verifying a new identity. `identityIndex`: Concordium's identity number to use (default: the next free one with this provider). */
+  startVerification(options: { provider: string | number; returnUrl: string; identityIndex?: number }): Promise<VerificationStart>;
   /**
-   * @param options.fetch HTTP implementation (defaults to the global fetch).
-   * @param options.cryptography the heavy cryptography steps to use instead of Concordium's JavaScript SDK, all or some of
-   *   them, e.g. Concordium's native library on a phone with React Native (default: the SDK; see ConcordiumCryptography).
+   * Collects the identity the provider issued. `reply`: the address the provider sent the user back to (with its reply
+   * after #). After an app restart, call it on a new manager with the kept reference and reply.
    */
-  constructor(seed: string | Uint8Array, config: IdentityConfig, options?: { fetch?: typeof fetch; cryptography?: Partial<ConcordiumCryptography> });
-  /**
-   * Start identity verification: build the identity request for a provider and the link to its verification page.
-   * @throws {IdentityProviderError} If the provider is not published, or publishes no issuance address.
-   * @throws {Error} If the identity has been disposed.
-   */
-  createIdentityRequest(options: CreateIdentityRequestOptions): Promise<IdentityRequest>;
-  /**
-   * Read the address the provider sent the browser back to. No network call.
-   * @returns The code_uri where the issued identity can be collected.
-   * @throws {IdentityIssuanceError} If the provider reported an error.
-   */
-  parseIdentityCallback(callbackUrl: string): { codeUri: string };
-  /**
-   * Collect the identity the provider issued, by polling the code_uri. The identity is checked to be
-   * this wallet's and kept inside this object; only a summary is returned.
-   * @throws {IdentityIssuanceError} reason 'rejected', 'timeout' or 'cancelled'.
-   */
-  waitForIdentity(codeUri: string, options?: WaitForIdentityOptions): Promise<IdentitySummary>;
-  /**
-   * parseIdentityCallback followed by waitForIdentity.
-   * @throws {IdentityIssuanceError} reason 'provider-error', 'rejected', 'timeout' or 'cancelled'.
-   */
-  retrieveIdentity(callbackUrl: string, options?: WaitForIdentityOptions): Promise<IdentitySummary>;
+  completeVerification(identity: IdentityRef, reply: string, options?: CompleteVerificationOptions): Promise<IdentitySummary>;
+  /** Every identity of the seed, with its accounts; refused (PROVIDER_ERROR) if a provider could not be asked part way. */
+  recover(): Promise<IdentitySummary[]>;
   /**
    * Get an identity back from its provider with the seed alone (e.g. on a new device): no verification, no browser.
-   * Checked to be this wallet's and held, as after retrieveIdentity. null if the provider has none for it.
+   * Checked to be this wallet's and held, as after completeVerification. null if the provider has none for it.
    * @throws {IdentityProviderError} If the provider is not published, or publishes no recovery address.
-   * @throws {IdentityRecoveryError} reason 'provider-error', 'not-yours', 'network' or 'cancelled'.
+   * @throws {IdentityRecoveryError} concordiumReason 'provider-error', 'not-yours', 'network' or 'cancelled'.
    */
-  recoverIdentity(options: RecoverIdentityOptions): Promise<IdentitySummary | null>;
+  recoverIdentity(identity: IdentityRef, options?: { signal?: AbortSignal }): Promise<IdentitySummary | null>;
   /**
    * Find the accounts an identity has on chain (account 0, 1, 2 … from the seed; stops after `gap` missing in a row,
    * or at the identity's maxAccounts if it is held). Read-only: asks whether each address exists; sends no transaction.
    * @throws {IdentityProviderError} If the provider is not published.
-   * @throws {IdentityRecoveryError} reason 'node' or 'cancelled'.
+   * @throws {IdentityRecoveryError} concordiumReason 'node' or 'cancelled'.
    */
-  findAccounts(options: FindAccountsOptions): Promise<FoundAccount[]>;
+  findAccounts(identity: IdentityRef, options?: SearchOptions): Promise<FoundAccount[]>;
   /**
    * The identity number for a NEW identity with a provider: one after the highest this wallet has with it (asking the
    * provider's recovery address for 0, 1, 2 … until `gap` in a row have none), or 0. Nothing is kept or changed.
    * @throws {IdentityProviderError} If the provider is not published, or publishes no recovery address.
-   * @throws {IdentityRecoveryError} reason 'provider-error', 'not-yours', 'network' or 'cancelled'.
+   * @throws {IdentityRecoveryError} concordiumReason 'provider-error', 'not-yours', 'network' or 'cancelled'.
    */
-  nextIdentityIndex(options: { providerIndex: number; gap?: number; signal?: AbortSignal }): Promise<number>;
+  nextIdentityIndex(provider: string | number, options?: SearchOptions): Promise<number>;
   /**
    * The account number for a NEW account under an identity: one after the highest it has on chain (as findAccounts
    * finds them), or 0. Read-only.
    * @throws {IdentityProviderError} If the provider is not published.
-   * @throws {IdentityRecoveryError} reason 'node' or 'cancelled'.
+   * @throws {IdentityRecoveryError} concordiumReason 'node' or 'cancelled'.
    */
-  nextCredNumber(options: FindAccountsOptions): Promise<number>;
+  nextCredNumber(identity: IdentityRef, options?: SearchOptions): Promise<number>;
   /**
    * Get everything back from the seed alone (a new device): for each provider, identity 0, 1, 2 … until
    * `identityGap` missing in a row, each with its accounts. Every identity found is held, ready for exportIdentity.
    * A provider that cannot be asked is noted in `problems`; the others are still asked.
-   * @throws {IdentityRecoveryError} reason 'cancelled'.
+   * @throws {IdentityRecoveryError} concordiumReason 'cancelled'.
    */
   recoverAll(options?: RecoverAllOptions): Promise<RecoverAllResult>;
   /**
@@ -431,11 +371,11 @@ export class ConcordiumIdentity {
    * the seed phrase; never log it or keep it in plain files or unencrypted backups. It holds no keys.
    * @throws {Error} If no identity is held for these numbers, or the identity has been disposed.
    */
-  exportIdentity(options: ExportIdentityOptions): Promise<string>;
+  exportIdentity(identity: IdentityRef): Promise<string>;
   /**
    * Hold an identity again from exportIdentity's text, checked to be this wallet's by its public key (one call to the
    * node for the network's parameters, then kept). Read the text from your secure storage: it is not encrypted.
-   * @throws {IdentityStorageError} reason 'unreadable' or 'not-yours'.
+   * @throws {IdentityStorageError} concordiumReason 'unreadable' or 'not-yours'.
    */
   importIdentity(exported: string): Promise<IdentitySummary>;
   /**
@@ -445,7 +385,7 @@ export class ConcordiumIdentity {
    * @throws {AccountCreationError} See its reasons.
    * @throws {Error} If no identity is held for these numbers, an option is invalid, or the identity has been disposed.
    */
-  createAccount(options: CreateAccountOptions): Promise<CreatedAccount>;
+  createAccount(identity: IdentityRef, options?: CreateAccountOptions): Promise<CreatedAccount>;
   /**
    * Answer a website's question with a proof (Concordium's version 1 proofs): from the identity itself (no account
    * named), or with credNumber from one of its accounts, as the question allows. The question's anchor must be on
@@ -453,24 +393,34 @@ export class ConcordiumIdentity {
    * and get the person's agreement first. Refuses before building anything if the answer would not be true or
    * acceptable. Reads the anchor and the network's parameters from config.node.
    * @returns The proof; JSON.stringify(proof) is what to send back.
-   * @throws {ProofError} reason 'invalid-request', 'unknown-attribute', 'not-held', 'identity-expired', 'account-only',
+   * @throws {ProofError} concordiumReason 'invalid-request', 'unknown-attribute', 'not-held', 'identity-expired', 'account-only',
    *   'identity-only', 'provider-not-accepted', 'cannot-prove', 'anchor-not-found', 'anchor-mismatch' or 'node'.
    */
-  prove(options: ProveOptions): Promise<ProofAnswer>;
+  prove(identity: IdentityRef, request: AnyProofRequest, options?: ProveOptions): Promise<ProofAnswer>;
   /**
    * The identity's accounts on chain that can answer a website's question: none if the question does not accept
    * answers from an account, or the identity cannot truly answer (another network, expired, provider not accepted,
    * or its details do not satisfy it). Read-only.
-   * @throws {ProofError} reason 'invalid-request', 'unknown-attribute' or 'not-held'.
+   * @throws {ProofError} concordiumReason 'invalid-request', 'unknown-attribute' or 'not-held'.
    */
-  accountsThatCanAnswer(options: AccountsThatCanAnswerOptions): Promise<FoundAccount[]>;
+  accountsThatCanAnswer(identity: IdentityRef, request: AnyProofRequest, options?: SearchOptions): Promise<FoundAccount[]>;
   /** True once dispose() has been called. */
   get disposed(): boolean;
-  /** Zero the seed and any collected identities, and drop them; later calls that need the seed throw. */
+  /** Zero the seed and any identities held; later calls throw DisposalError. */
   dispose(): void;
 }
 
-// ---- Proofs (scope part E) ----
+export { IdentityManagerConcordium };
+
+/** Concordium's identity protocol for WDK: `wdk.registerIdentityProtocol('concordium', label, IdentityProtocolConcordium)`. */
+export class IdentityProtocolConcordium extends IdentityProtocol {
+  /** What a website asks, for the user's consent: no answer is built. */
+  describeRequest(request: AnyProofRequest): Promise<ProofRequestDescription>;
+  /** Proves from this account (its path is '<provider>/<identity>/<account>'). */
+  prove(request: AnyProofRequest): Promise<ProofAnswer>;
+}
+
+// ---- Proofs ----
 
 /** One fact asked about an attribute, in Concordium's format. Range: lower ≤ value < upper. */
 export type ProofStatement =
@@ -479,14 +429,8 @@ export type ProofStatement =
   | { type: 'AttributeInSet'; attributeTag: string; set: string[] }
   | { type: 'AttributeNotInSet'; attributeTag: string; set: string[] };
 
-/** Options for prove: the identity (and the account, if one answers), the website's question, and anything it asks the wallet to fill in. */
+/** Options for prove: the account, if one answers, and anything the question asks the wallet to fill in. */
 export interface ProveOptions {
-  /** The identity's provider. */
-  providerIndex: number;
-  /** Which of the wallet's identities with that provider (no default). */
-  identityIndex: number;
-  /** The website's question, in any form it arrives. */
-  request: AnyProofRequest;
   /** Answer from this account of the identity (accountsThatCanAnswer lists the ones that can); without it, the identity itself answers. */
   credNumber?: number;
   /**
@@ -504,16 +448,6 @@ export interface ProofAnswer {
   verifiableCredential: object[];
   proof: object;
   toJSON(): object;
-}
-
-/** The identity, plus the website's question; gap and signal as for findAccounts. */
-export interface AccountsThatCanAnswerOptions {
-  providerIndex: number;
-  identityIndex: number;
-  /** The website's question, in any form it arrives. */
-  request: AnyProofRequest;
-  gap?: number;
-  signal?: AbortSignal;
 }
 
 /** One item for a consent screen, from describeProofRequest. */
@@ -569,7 +503,7 @@ export interface ProofRequestPart {
 /**
  * Describe a website's question in plain English, for the person's consent screen (no network, no secrets).
  * Accepts it in any form it arrives (AnyProofRequest). One entry per part of the question (usually one).
- * @throws {ProofError} reason 'invalid-request' or 'unknown-attribute'.
+ * @throws {ProofError} concordiumReason 'invalid-request' or 'unknown-attribute'.
  */
 export function describeProofRequest(request: AnyProofRequest, options?: { now?: Date }): ProofRequestPart[];
 
@@ -588,7 +522,7 @@ export interface ProofContext {
 
 /**
  * Who is asking a question, for the consent screen. No network.
- * @throws {ProofError} reason 'invalid-request'.
+ * @throws {ProofError} concordiumReason 'invalid-request'.
  */
 export function describeProofContext(request: AnyProofRequest): ProofContext;
 
@@ -601,9 +535,34 @@ export function describeProofContext(request: AnyProofRequest): ProofContext;
  * on chain, or not final yet: detail 'absent', 'received' or 'committed'), anchor-mismatch (the anchor does not record
  * this question: do not answer), anchor-failed (the website's side: recording the question on chain failed).
  */
-export class ProofError extends Error {
-  reason: 'invalid-request' | 'unknown-attribute' | 'not-held' | 'identity-expired' | 'provider-not-accepted' | 'cannot-prove'
-    | 'node' | 'account-only' | 'identity-only' | 'anchor-not-found' | 'anchor-mismatch' | 'anchor-failed';
+export class ProofError extends IdentityError {
+  concordiumReason: 'invalid-request' | 'unknown-attribute' | 'not-held' | 'identity-expired' | 'provider-not-accepted' | 'cannot-prove'
+    | 'node' | 'account-only' | 'identity-only' | 'anchor-not-found' | 'anchor-mismatch' | 'anchor-failed' | 'outcome-unknown';
   /** More detail, e.g. the attribute named. */
   detail?: string;
+  /** The anchor's transaction hash (hex), once it may be on chain: 'anchor-failed' when rejected on chain, and 'outcome-unknown'. */
+  transactionHash?: string;
 }
+
+// ---- WDK's types and errors, re-exported (callers need no direct dependency on @tetherto/wdk-wallet) ----
+
+export { IdentityError, IdentityErrorReason } from '@tetherto/wdk-wallet/identity';
+export type {
+  IdentityReference, IdentityAccount, VerificationStart, StartVerificationOptions, Presentation,
+} from '@tetherto/wdk-wallet/identity';
+export type { ProofRequestDescription, ProofRequestAsk } from '@tetherto/wdk-wallet/protocols';
+
+// ---- The names the module's JSDoc uses for the types above ----
+
+/** A Concordium identity, as the manager's methods refer to it. */
+export type ConcordiumIdentityReference = IdentityRef;
+/** An identity's summary: WDK's IdentitySummary, plus maxAccounts. */
+export type ConcordiumIdentitySummary = IdentitySummary;
+/** An account's path and address. */
+export interface ConcordiumAccountAddress { path: string; address: string }
+/** One identity recoverAll got back. */
+export type RecoveredIdentity = RecoverAllResult['identities'][number];
+/** Something recoverAll could not do. */
+export type RecoveryProblem = RecoverAllResult['problems'][number];
+/** A proof (Concordium's VerifiablePresentationV1). */
+export type ConcordiumPresentation = ProofAnswer;

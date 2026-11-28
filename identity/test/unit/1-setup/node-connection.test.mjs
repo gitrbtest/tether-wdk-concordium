@@ -1,11 +1,11 @@
 /**
  * ChainNode (internal): the network's cryptographic parameters, read from the node connection the wallet passes in,
- * and reused within one ConcordiumIdentity. A pretend node answers from recordings; no external services.
+ * and reused within one IdentityManagerConcordium. A pretend node answers from recordings; no external services.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ConcordiumIdentity } from '@concordium/wdk-identity-concordium';
-import ChainNode from '../../../src/chain/ChainNode.js';
+import { IdentityManagerConcordium } from '@concordium/wdk-identity-concordium';
+import ChainNode from '../../../src/chain/chain-node.js';
 import { recordedNode, testnetConfig, walletProxyFetch, globalFixture } from '../../helpers.mjs';
 
 const TEST_PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -38,10 +38,10 @@ test('parameters in an unexpected format are refused clearly', async () => {
 test('one identity reads the parameters once from its node, however often it needs them; none over HTTP', async () => {
   const node = recordedNode('testnet');
   const { fetch, requests } = walletProxyFetch('testnet');
-  const identity = new ConcordiumIdentity(TEST_PHRASE, testnetConfig({ node }), { fetch });
-  // The ownership check (used when collecting) needs them; it is much quicker than building a full request.
-  await identity._issuance.expectedIdCredPub(0, 0);
-  await identity._issuance.expectedIdCredPub(0, 1);
+  const identity = new IdentityManagerConcordium(TEST_PHRASE, { ...testnetConfig({ node }), fetch });
+  // Two identity requests need them twice; the node is asked once.
+  await identity.startVerification({ provider: 0, identityIndex: 0, returnUrl: 'https://wallet.example/return' });
+  await identity.startVerification({ provider: 0, identityIndex: 1, returnUrl: 'https://wallet.example/return' });
   assert.equal(node.calls, 1);
   assert.deepEqual(requests, [], 'nothing from the wallet-proxy');
   identity.dispose();

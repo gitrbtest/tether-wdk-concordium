@@ -33,11 +33,12 @@ import { fileURLToPath } from 'node:url';
 const packageRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const run = promisify(execFile);
 
-// What part 1 saves for the recorded identity: its code_uri and the numbers the request was made for.
+// What part 1 saves for the recorded identity: the provider's reply (the address the browser came back to) and the
+// identity's reference.
 const SAVED_REPLY = {
-  codeUri: 'https://id-service.testnet.concordium.com/api/v1/identity/51cf6074722e6685934b4d06fba5baf0045d1d8130ead5ba7fac04dabff9ba3a',
-  providerIndex: 0,
-  identityIndex: 334563111,
+  reply: 'http://127.0.0.1:4000/identity-callback/x#code_uri=' +
+    encodeURIComponent('https://id-service.testnet.concordium.com/api/v1/identity/51cf6074722e6685934b4d06fba5baf0045d1d8130ead5ba7fac04dabff9ba3a'),
+  identity: { providerIndex: 0, identityIndex: 334563111 },
 };
 
 /** Run part 2 of the sample with this folder; returns what it printed and how it ended. */
@@ -64,7 +65,7 @@ test('the resume-after-restart sample: a fresh start collects the identity from 
     const first = await resume(folder);
     assert.ok(first.ok, `the sample should succeed; it printed:\n${first.output}`);
     assert.match(first.output, /A verification is waiting: provider 0, identity 334563111/, 'step 4: the saved reply is read');
-    assert.match(first.output, /validTo: '202709'/, 'step 5: the identity is collected');
+    assert.match(first.output, /validTo: 2027-09-30T23:59:59\.999Z/, 'step 5: the identity is collected');
     assert.match(first.output, /6\. Kept in /, 'step 6: it is kept');
 
     const kept = join(folder, 'testnet-0-334563111.txt');

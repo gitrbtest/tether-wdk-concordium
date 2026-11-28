@@ -6,12 +6,12 @@
  * Who is who:
  *   WALLET     the wallet, which plugs in its own steps (here a stand-in that behaves like a native one: every step
  *              answers asynchronously, and keys come back as hex text, not bytes)
- *   PACKAGE    ConcordiumIdentity: its logic unchanged, every heavy step going through the plug-in
+ *   PACKAGE    IdentityManagerConcordium: its logic unchanged, every heavy step going through the plug-in
  *   SDK        Concordium's JavaScript SDK: what the stand-in calls in the end, so the answers can be compared
  *
  *   WALLET                                PACKAGE                                        STEPS USED
  *   ──────                                ───────                                        ──────────
- *   1. new ConcordiumIdentity(…, { cryptography }) ─► checks the plug-in (known steps, functions)
+ *   1. new IdentityManagerConcordium(…, { cryptography }) ─► checks the plug-in (known steps, functions)
  *   2. a whole journey ─────────────────► request, collect + check, import, create an account, answer a question
  *                                         every heavy step goes through the plug-in ───► each step at least once
  *   3. the answers are the same as with the SDK alone (the request's key, the account's address)
@@ -25,10 +25,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildBasicAccountSigner } from '@concordium/web-sdk';
-import { ConcordiumIdentity, SIGNATURE_CHECK_UNAVAILABLE } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium, SIGNATURE_CHECK_UNAVAILABLE } from '@concordium/wdk-identity-concordium';
 import { requestFor, checkPresentation } from '@concordium/wdk-identity-concordium/verify';
 import { CRYPTOGRAPHY_STEPS, sdkCryptography } from '../../../src/shared/cryptography.js';
-import { testnetConfig, recordedNode, walletProxyFetch, pretendChain } from '../../helpers.mjs';
+import { testnetConfig, recordedNode, walletProxyFetch, pretendChain, monthEnd, replyWith } from '../../helpers.mjs';
 
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECORDED = { providerIndex: 0, identityIndex: 334563111 };
@@ -70,7 +70,7 @@ function wallet(cryptography, { onChain = [], node: given } = {}) {
     ? { ok: true, status: 200, json: async () => issued() }
     : recorded.fetch(url, options));
   const node = given ?? recordedNode('testnet', { accountExists: (address) => onChain.includes(address) });
-  return new ConcordiumIdentity(PHRASE, testnetConfig({ node }), { fetch, cryptography });
+  return new IdentityManagerConcordium(PHRASE, { ...testnetConfig({ node }), fetch, cryptography });
 }
 
 // Step 1.
@@ -88,20 +88,20 @@ test('a whole journey goes through the plug-in, every step, and gives the same a
   const withSdk = wallet(undefined);
 
   // The identity request: built through the plug-in, the same key as with the SDK.
-  const { issuanceUrl } = await viaPlugIn.createIdentityRequest({ providerIndex: 0, identityIndex: 7, redirectUri: RETURN });
-  const { issuanceUrl: sdkUrl } = await withSdk.createIdentityRequest({ providerIndex: 0, identityIndex: 7, redirectUri: RETURN });
+  const { url: issuanceUrl } = await viaPlugIn.startVerification({ provider: 0, identityIndex: 7, returnUrl: RETURN });
+  const { url: sdkUrl } = await withSdk.startVerification({ provider: 0, identityIndex: 7, returnUrl: RETURN });
   const keyIn = (url) => JSON.parse(new URL(url).searchParams.get('state')).idObjectRequest.value.idCredPub;
   assert.equal(keyIn(issuanceUrl), keyIn(sdkUrl), 'the same public key in the request');
 
   // Collect (ownership + genuine), export, import (ownership + genuine again).
-  await viaPlugIn.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 });
+  await viaPlugIn.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 });
   const kept = await viaPlugIn.exportIdentity(RECORDED);
   const chain = pretendChain(); // holds the website's anchors, and account 0's record
   const restarted = wallet(plugIn, { node: chain });
-  assert.equal((await restarted.importIdentity(kept)).validTo, '202709');
+  assert.deepEqual((await restarted.importIdentity(kept)).validTo, monthEnd('202709'));
 
   // An account: its credential built, signed and serialized through the plug-in.
-  const account = await viaPlugIn.createAccount({ ...RECORDED, credNumber: 0 });
+  const account = await viaPlugIn.createAccount(RECORDED, { index: 0 });
   assert.equal(account.address, ACCOUNT_0, 'the same address as the real testnet account');
   assert.equal(account.created, true);
 
@@ -109,7 +109,7 @@ test('a whole journey goes through the plug-in, every step, and gives the same a
   const SHOP = { sender: '4rEgzrWemrBjxUvkcEkDt9AfB2F7JdS8jkW3M9UWWK1TYaWSX1', signer: buildBasicAccountSigner('11'.repeat(32)) };
   const question = await requestFor({ network: 'testnet', website: 'shop.example', providers: [0], adult: true, answerFrom: 'account' },
     { node: chain, ...SHOP });
-  const answer = await restarted.prove({ ...RECORDED, credNumber: 0, request: question });
+  const answer = await restarted.prove(RECORDED, question, { credNumber: 0 });
   const result = await checkPresentation(answer, question, { node: chain, network: 'testnet' });
   assert.equal(result.ok, true, JSON.stringify(result.reasons));
 
@@ -124,9 +124,9 @@ test('a plug-in may provide only some steps: the others stay with the SDK', asyn
     createIdentityRequestWithKeys: async (input) => { requests++; return sdkCryptography.createIdentityRequestWithKeys(input); },
   };
   const w = wallet(onlyRequests);
-  await w.createIdentityRequest({ providerIndex: 0, identityIndex: 7, redirectUri: RETURN });
+  await w.startVerification({ provider: 0, identityIndex: 7, returnUrl: RETURN });
   assert.equal(requests, 1, 'the plugged-in step was used');
-  await w.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 }); // the other steps: the SDK's
+  await w.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 }); // the other steps: the SDK's
   w.dispose();
 });
 
@@ -141,14 +141,14 @@ test("a phone plug-in that cannot check proofs says so: the signature check is s
     createPresentationV1: async (...args) => { proofsBuilt++; return sdkCryptography.createPresentationV1(...args); },
   };
   const holder = wallet(phone);
-  await holder.waitForIdentity(CODE_URI, { ...RECORDED, intervalMs: 1 }); // a genuine identity: held
+  await holder.completeVerification(RECORDED, replyWith(CODE_URI), { intervalMs: 1 }); // a genuine identity: held
   const kept = await holder.exportIdentity(RECORDED);
   holder.dispose();
 
   // A changed detail is NOT refused on import here (the documented gap on phones): the chain and websites refuse it later.
   const changed = kept.replace('"firstName":"John"', '"firstName":"Jane"');
   const restarted = wallet(phone);
-  assert.equal((await restarted.importIdentity(changed)).validTo, '202709');
+  assert.deepEqual((await restarted.importIdentity(changed)).validTo, monthEnd('202709'));
   assert.equal(proofsBuilt, 0, 'no check proof was even built');
   restarted.dispose();
 });

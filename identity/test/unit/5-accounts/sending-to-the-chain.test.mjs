@@ -1,6 +1,6 @@
 /**
  * Sending an account credential through the wallet's node connection and waiting until it is final
- * (src/account/submission.js, through src/chain/ChainNode.js), against a pretend node: every way it can end.
+ * (src/account/submission.js, through src/chain/chain-node.js), against a pretend node: every way it can end.
  * Nothing is sent.
  *
  * Every way sending can end:
@@ -20,7 +20,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { submitAndWait } from '../../../src/account/submission.js';
-import ChainNode from '../../../src/chain/ChainNode.js';
+import ChainNode from '../../../src/chain/chain-node.js';
 import { AccountCreationError } from '../../../src/shared/errors.js';
 import { recordedNode, nodeStatus } from '../../helpers.mjs';
 
@@ -50,7 +50,7 @@ const run = (fake, { credentialChanges, ...options } = {}) =>
 
 const rejectsWith = (promise, reason, check = () => true) => assert.rejects(promise, (e) => {
   assert.ok(e instanceof AccountCreationError, e.message);
-  assert.equal(e.reason, reason, e.message);
+  assert.equal(e.concordiumReason, reason, e.message);
   assert.equal(e.address, '3NewAccount');
   return check(e) !== false;
 });
@@ -88,21 +88,24 @@ test('finalized without creating an account is reported as rejected', async () =
 });
 
 // Step 1: the node down.
-test('a node that cannot be asked when sending is reported as reason node', async () => {
-  await rejectsWith(run(pretend({ send: rpcError('UNAVAILABLE', 'connection refused') })), 'node', (e) => /connection refused/.test(e.message));
-  await rejectsWith(run(pretend({ send: new TypeError('fetch failed') })), 'node');
+test('a send that fails without the node refusing is outcome-unknown, with the hash: it may have arrived', async () => {
+  await rejectsWith(run(pretend({ send: rpcError('UNAVAILABLE', 'connection refused') })), 'outcome-unknown',
+    (e) => e.transactionHash === HASH && e.message === 'Sending the credential for account 3NewAccount failed (connection refused); ' +
+      'it may still have reached the node. Ask again with the same account number to pick it up.');
+  await rejectsWith(run(pretend({ send: new TypeError('fetch failed') })), 'outcome-unknown', (e) => e.transactionHash === HASH);
 });
 
 // Step 2: a check fails.
 test('brief failures while waiting are retried; three in a row are reported', async () => {
   const blip = rpcError('UNAVAILABLE', 'connection reset');
   assert.equal((await run(pretend({ statuses: [blip, blip, nodeStatus.finalized()] }))).blockHash, 'b1'.repeat(32));
-  await rejectsWith(run(pretend({ statuses: [blip, blip, blip] })), 'node', (e) => /connection reset/.test(e.message));
+  await rejectsWith(run(pretend({ statuses: [blip, blip, blip] })), 'outcome-unknown',
+    (e) => e.transactionHash === HASH && /connection reset.*may still be created/.test(e.message));
 });
 
 // Step 2: an answer not known.
 test('an unexpected status is reported, not waited on', async () => {
-  await rejectsWith(run(pretend({ statuses: [{ status: 'lost' }, nodeStatus.finalized()] })), 'node');
+  await rejectsWith(run(pretend({ statuses: [{ status: 'lost' }, nodeStatus.finalized()] })), 'outcome-unknown', (e) => e.transactionHash === HASH);
 });
 
 // Step 2: unknown to the node.

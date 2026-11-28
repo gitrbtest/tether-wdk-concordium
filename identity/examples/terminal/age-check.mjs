@@ -19,7 +19,7 @@
  * with it may have been made by other people.
  */
 import * as sdk from '@concordium/web-sdk';
-import { ConcordiumIdentity, ProofError, describeProofRequest, describeProofContext, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium, ProofError, describeProofRequest, describeProofContext, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
 import { requestFor, checkPresentation, connectToNode } from '@concordium/wdk-identity-concordium/verify';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 
@@ -72,7 +72,7 @@ const identityProviders = await (await fetch('https://wallet-proxy.testnet.conco
 // The wallet's own connection to a Concordium node (separate from the shop's above, as on two different machines):
 // the package never opens one itself. Answering a question reads its anchor through it.
 const walletNode = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
-const identity = new ConcordiumIdentity(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node: walletNode });
+const identity = new IdentityManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node: walletNode });
 
 try {
   // Step 1. The shop writes the question and records it on chain (its anchor), with the sponsor paying the fee.
@@ -102,7 +102,7 @@ try {
   // Step 3. A new phone: the wallet gets its identities back from the providers, from the seed phrase alone.
   console.log('3. The wallet gets its identities back from the seed phrase (recoverAll)');
   const { identities } = await identity.recoverAll();
-  for (const x of identities) console.log(`   provider ${x.providerIndex}, identity ${x.identityIndex}, valid until ${x.summary.validTo.slice(0, 4)}-${x.summary.validTo.slice(4)}`);
+  for (const x of identities) console.log(`   provider ${x.providerIndex}, identity ${x.identityIndex}, valid until ${x.summary.validTo.toISOString().slice(0, 7)}`);
   console.log();
 
   // Steps 4 and 5. Which identity can truly answer, and the answer. prove refuses, before building anything
@@ -115,12 +115,12 @@ try {
   let answer;
   for (const x of identities) {
     try {
-      answer = await identity.prove({ providerIndex: x.providerIndex, identityIndex: x.identityIndex, request: question });
+      answer = await identity.prove({ providerIndex: x.providerIndex, identityIndex: x.identityIndex }, question);
       console.log(`   provider ${x.providerIndex}, identity ${x.identityIndex}: answers`);
       break;
     } catch (e) {
-      if (!(e instanceof ProofError && CANNOT.has(e.reason))) throw e;
-      console.log(`   provider ${x.providerIndex}, identity ${x.identityIndex}: cannot answer (${e.reason})`);
+      if (!(e instanceof ProofError && CANNOT.has(e.concordiumReason))) throw e;
+      console.log(`   provider ${x.providerIndex}, identity ${x.identityIndex}: cannot answer (${e.concordiumReason})`);
     }
   }
   if (!answer) throw new Error('No identity of this seed phrase can answer the question.');
@@ -140,7 +140,7 @@ try {
     console.log('\n(This demonstration phrase is public and shared: some identities found may have been made by other people.)');
   }
 } catch (e) {
-  console.error(e instanceof ProofError ? `ProofError (${e.reason}): ${e.message}` : `Failed: ${e.message}`);
+  console.error(e instanceof ProofError ? `ProofError (${e.concordiumReason}): ${e.message}` : `Failed: ${e.message}`);
   process.exitCode = 1;
 } finally {
   // Wipe the seed (and the identities held) from memory, whatever happened above.

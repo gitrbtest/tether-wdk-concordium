@@ -20,7 +20,7 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import {
-  ConcordiumIdentity,
+  IdentityManagerConcordium,
   IdentityIssuanceError,
   CONCORDIUM_TESTNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
@@ -43,7 +43,7 @@ const identityProviders = await (await fetch('https://wallet-proxy.testnet.conco
 // The wallet's own connection to a Concordium node (here Concordium's public testnet node): the package never
 // opens one itself.
 const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
-const identity = new ConcordiumIdentity(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
+const identity = new IdentityManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
 
 // A "cancel switch" (a standard AbortController): pressing Ctrl+C flips it, and the waits below stop cleanly.
 const cancel = new AbortController();
@@ -77,19 +77,17 @@ try {
   // provider (as recovery does) which numbers this seed already has, so a new identity never reuses one.
   const identityIndex = process.env.IDENTITY_INDEX !== undefined
     ? Number(process.env.IDENTITY_INDEX)
-    : await identity.nextIdentityIndex({ providerIndex });
+    : await identity.nextIdentityIndex(providerIndex);
   console.log(`Identity number ${identityIndex} with provider ${providerIndex}`
     + `${process.env.IDENTITY_INDEX === undefined ? ' (the next free one); later samples: set IDENTITY_INDEX to it' : ''}\n`);
 
   // 2. Build the identity request. It is made from the seed's keys for this provider and identity number, and
   //    proves to the provider that the wallet holds them, without revealing them. The result is one long link
   //    to the provider's verification page, carrying the request and the listener's return address.
-  const { issuanceUrl } = await identity.createIdentityRequest({
-    providerIndex, identityIndex, redirectUri: listener.redirectUri,
-  });
+  const { url: issuanceUrl } = await identity.startVerification({ provider: providerIndex, identityIndex, returnUrl: listener.redirectUri });
 
   // 3. The person verifies, in a browser, on the provider's own page: documents and selfie with a real
-  //    provider; on testnet, Concordium's test provider shows a form with made-up details instead.
+  //    provider; on testnet, Concordium's test provider takes made-up details instead (Fill random test values).
   console.log('Open this link in a browser to verify (Ctrl+C to cancel):\n');
   console.log(issuanceUrl, '\n');
   if (process.env.OPEN_BROWSER === '1') {
@@ -99,12 +97,12 @@ try {
   console.log('Waiting for the provider to send the browser back...');
 
   // 4. The browser comes back to the listener, carrying the provider's reply (where to collect the identity).
-  //    retrieveIdentity collects it, waiting if the provider is still checking, then makes sure it really was
+  //    completeVerification collects it, waiting if the provider is still checking, then makes sure it really was
   //    issued to this seed's keys before keeping it. Only a summary is returned (dates, number of accounts
   //    allowed): the person's details stay inside the package.
   const callbackUrl = await listener.callback;
   console.log('Back from the provider. Collecting the identity...');
-  const summary = await identity.retrieveIdentity(callbackUrl, { signal: cancel.signal });
+  const summary = await identity.completeVerification({ providerIndex, identityIndex }, callbackUrl, { signal: cancel.signal });
   console.log('\nIdentity issued:', summary);
 
   // 5. Keep it, so it survives a restart. exportIdentity gives it as text; next time importIdentity takes it back
@@ -115,7 +113,7 @@ try {
   console.log(`\nExported and kept in ${file} (plain text with the details: a real wallet uses secure storage). Next: set IDENTITY_INDEX=${identityIndex} for load-identity and create-account.`);
 } catch (e) {
   if (e instanceof IdentityIssuanceError) {
-    console.error(`\nNo identity (${e.reason}): ${e.message}`);
+    console.error(`\nNo identity (${e.concordiumReason}): ${e.message}`);
   } else {
     console.error('\nFailed:', e.message);
   }

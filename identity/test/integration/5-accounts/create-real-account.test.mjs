@@ -22,7 +22,7 @@
  *
  *   WALLET                                  NODE / TESTNET CHAIN                  WALLET-PROXY (second opinion)
  *   ──────                                  ────────────────────                  ─────────────────────────────
- *   1. holds the identity (waitForIdentity, from the recorded reply)
+ *   1. holds the identity (completeVerification, from the recorded reply)
  *   2. createAccount, account 100, 101, …:
  *      does it exist? ────────────────────► yes: returned as it is, nothing sent
  *                                           no:  the first unused number is created ↓
@@ -35,8 +35,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ConcordiumIdentity, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
-import { liveTestnetConfig } from '../../helpers.mjs';
+import { IdentityManagerConcordium, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import { liveTestnetConfig, replyWith } from '../../helpers.mjs';
 
 const WRITE = process.env.WRITE === '1';
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -57,20 +57,20 @@ async function balancesOf(address) {
 
 // Steps 1-7: one new account each run (WRITE=1 only; free, but permanent).
 test('a real account is created on testnet from the identity, and exists on chain', { skip: !WRITE && 'set WRITE=1 to create a testnet account' }, async () => {
-  // The recorded identity is collected through the real waitForIdentity path; everything else goes to testnet.
+  // The recorded identity is collected through the real completeVerification path; everything else goes to testnet.
   const fetchVia = async (url, options) => (url === CODE_URI
     ? { ok: true, status: 200, json: async () => recordedReply() }
     : fetch(url, options));
-  const identity = new ConcordiumIdentity(PHRASE, await liveTestnetConfig(), { fetch: fetchVia });
+  const identity = new IdentityManagerConcordium(PHRASE, { ...await liveTestnetConfig(), fetch: fetchVia });
   try {
-    await identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, intervalMs: 10 });
+    await identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), { intervalMs: 10 });
 
     // The first unused test account number. createAccount itself finds the used ones: for an account that
     // already exists it returns created: false and sends nothing, so this also exercises that path.
     let account;
     const started = Date.now();
     for (let credNumber = TEST_ACCOUNTS.first; credNumber <= TEST_ACCOUNTS.last; credNumber++) {
-      account = await identity.createAccount({ ...ISSUED_FOR, credNumber });
+      account = await identity.createAccount(ISSUED_FOR, { index: credNumber });
       if (account.created) break;
     }
     assert.ok(account.created, `All test accounts (${TEST_ACCOUNTS.first}–${TEST_ACCOUNTS.last}) of identity `
@@ -87,7 +87,7 @@ test('a real account is created on testnet from the identity, and exists on chai
     assert.equal(balances.finalizedBalance.accountAmount, '0', 'a new account starts with 0 CCD');
 
     // Asking again for the same account: it is found, nothing is sent.
-    const again = await identity.createAccount({ ...ISSUED_FOR, credNumber: account.credNumber });
+    const again = await identity.createAccount(ISSUED_FOR, { index: account.credNumber });
     assert.deepEqual({ created: again.created, address: again.address }, { created: false, address: account.address });
   } finally {
     identity.dispose();

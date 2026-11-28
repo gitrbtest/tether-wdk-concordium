@@ -8,7 +8,7 @@
  * Who is who:
  *   WALLET-PROXY   publishes the provider list (with the addresses of the providers' pages)
  *   NODE           Concordium's public node: the chain's record of the providers and anonymity revokers
- *   PACKAGE        compares the two, as ConcordiumIdentity does on first use
+ *   PACKAGE        compares the two, as IdentityManagerConcordium does on first use
  *
  *   WALLET-PROXY ── the list ──► PACKAGE ◄── the chain's record ── NODE
  *                                   └─ every provider in the list matches: none is left out
@@ -16,8 +16,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
-import IdentityProviders from '../../../src/providers/IdentityProviders.js';
-import ChainNode from '../../../src/chain/ChainNode.js';
+import IdentityProviders from '../../../src/providers/identity-providers.js';
+import ChainNode from '../../../src/chain/chain-node.js';
 
 const NETWORKS = {
   testnet: { proxy: 'https://wallet-proxy.testnet.concordium.com', node: 'grpc.testnet.concordium.com' },

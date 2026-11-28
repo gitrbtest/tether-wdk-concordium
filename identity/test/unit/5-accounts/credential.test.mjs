@@ -44,8 +44,10 @@ test('the signed credential, with the account key and nothing revealed; its byte
   assert.deepEqual(credInfo.policy.revealedAttributes, {});
   assert.equal(credInfo.policy.createdAt, idObject.attributeList.createdAt);
   assert.equal(credInfo.policy.validTo, idObject.attributeList.validTo);
-  assert.equal(typeof credInfo.proofs, 'object', 'the proofs of the credential (unsigned)');
-  assert.match(transactionHash, /^[0-9a-f]{64}$/);
+  assert.deepEqual(Object.keys(credInfo.proofs).sort(), ['challenge', 'commitments', 'credCounterLessThanMaxAccounts',
+    'proofIdCredPub', 'proofIpSig', 'proofRegId', 'sig'], 'the proofs of the credential (made fresh each time)');
+  assert.equal(credInfo.credId, 'aa4a1ab281ef406e7d8a0e3c6029b439225685444a7d34b22141dc9abdd0e4224bb8f0c06a50afe76c3cd1f1176715d8',
+    'account 0\'s credential id (deterministic)');
   // The hash, worked out in plain JavaScript, is the one Concordium's SDK gives for the signed credential (the
   // signature is deterministic, so it can be made again here).
   const { getDeploymentDetails } = await import('@concordium/rust-bindings/wallet');
@@ -55,10 +57,8 @@ test('the signed credential, with the account key and nothing revealed; its byte
     JSON.parse(getDeploymentDetails([signature], JSON.stringify(credInfo), BigInt(expiryEpochSeconds))).transactionHash);
   assert.equal(expiryEpochSeconds, Math.floor(expiry.getTime() / 1000));
   assert.equal(Number(transactionExpiry.expiryEpochSeconds), expiryEpochSeconds);
-  // The bytes sent to the node hold the same credential: its id and the account's public key.
-  const hex = Buffer.from(payload).toString('hex');
-  assert.ok(hex.includes(credInfo.credId), 'the credential id is in the bytes');
-  assert.ok(hex.includes(credInfo.credentialPublicKeys.keys[0].verifyKey), 'the account key is in the bytes');
+  // The bytes sent to the node are exactly this credential with its signature, as Concordium's SDK serializes it.
+  assert.deepEqual(payload, new Uint8Array(sdk.serializeCredentialDeploymentPayload([signature], { unsignedCdi: credInfo, expiry: transactionExpiry })));
 });
 
 test('chosen attributes are revealed on the account, with the identity\'s values; no others', async () => {
@@ -70,8 +70,9 @@ test('chosen attributes are revealed on the account, with the identity\'s values
 
 test('each account number under the identity is a different account', async () => {
   const [first, second] = [await build({ credNumber: 0 }), await build({ credNumber: 1 })];
-  assert.notEqual(first.address, second.address);
-  assert.notEqual(first.credInfo.credId, second.credInfo.credId);
+  assert.equal(first.address, '3Z4WkEMb5msvBRPAZyneFcntHWqceHf7Q9JitSjBAegvQXSB5t');
+  assert.equal(second.address, '3K1RwiwvRXSjLXCY6HURKiXSrxvCpGtahTkSioCdqsttwZ5EQf');
+  assert.equal(second.credInfo.credId, 'b9640f7d3a901ac589819e70c7806aab5fab17e210afff9acb72afdf230971c0d129742ac5233fe7095ed5562e041550');
   assert.deepEqual(second.credInfo.credentialPublicKeys.keys[0].verifyKey, hdWallet().getAccountPublicKey(0, IDENTITY_INDEX, 1).toString('hex'));
 });
 
@@ -86,5 +87,5 @@ test('the signing key is zeroed after use', async () => {
   });
   await build({ hdWallet: spy });
   assert.equal(handedOut.length, 1);
-  assert.ok(handedOut[0].every((byte) => byte === 0));
+  assert.deepEqual([...handedOut[0]], new Array(handedOut[0].length).fill(0), 'every byte of the key is now 0');
 });

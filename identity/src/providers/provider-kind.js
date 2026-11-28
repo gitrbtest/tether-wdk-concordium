@@ -15,11 +15,11 @@
  */
 
 /** 'company' if the provider issues company identities (Business ID), otherwise 'person'. See the note above. */
-export function providerKind(entry) {
-  const metadata = { ...entry?.ipInfo?.metadata, ...entry?.metadata };
-  if (/business\s*id/i.test(String(metadata.display ?? ''))) return 'company';
+export function providerKind (entry) {
+  const metadata = { ...entry?.ipInfo?.metadata, ...entry?.metadata }
+  if (/business\s*id/i.test(String(metadata.display ?? ''))) return 'company'
   try {
-    if (/\/company\/?$/.test(new URL(metadata.issuanceStart).pathname)) return 'company';
+    if (/\/company\/?$/.test(new URL(metadata.issuanceStart).pathname)) return 'company'
   } catch { /* no issuance address published */ }
-  return 'person';
+  return 'person'
 }

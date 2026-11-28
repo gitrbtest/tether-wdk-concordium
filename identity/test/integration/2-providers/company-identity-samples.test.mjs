@@ -13,7 +13,8 @@
  *
  *   COMPANY'S WALLET                       GLOBAL FINREG / TESTNET           BANK
  *   ────────────────                       ───────────────────────           ────
- *   1. list the providers ───────────────► the /v2 lists: Global FinReg is the company provider (testnet 4, mainnet 3)
+ *   1. getProviders ─────────────────────► the /v2 lists, checked against each chain: Global FinReg is the company
+ *                                          provider (testnet 4, mainnet 3)
  *   2. build the request, open the link ─► its company verification page opens (CHECK_ONLY: stop)
  *   3. the consent screen ◄──────────────────────────────────────────────── "show your LEI, legal name; registered in
  *      "show the company's LEI" …                                            the EU"
@@ -44,15 +45,16 @@ async function run(sample, extra = {}) {
 // Step 1.
 test('company sample: Global FinReg is listed as the company (Business ID) provider on testnet and mainnet', async () => {
   const out = await run('list-business-id-providers.mjs');
-  assert.match(out, /testnet:[\s\S]*\n\s+4\s+Global FinReg Testnet\s+company \(Business ID\)/);
-  assert.match(out, /mainnet:[\s\S]*\n\s+3\s+Global FinReg\s+company \(Business ID\)/);
+  // The providers as getProviders gives them (checked against each chain): the display name, then the kind.
+  assert.match(out, /testnet:[\s\S]*\n\s+4\s+Global FinReg \(Business ID\)\s+company \(Business ID\)/);
+  assert.match(out, /mainnet:[\s\S]*\n\s+3\s+Global FinReg \(Business ID\)\s+company \(Business ID\)/);
   assert.match(out, /Concordium testnet IP\s+person/);
 });
 
 // Step 2.
 test('company sample: the company\'s request opens Global FinReg\'s company verification page', async () => {
   const out = await run('verify-company-identity.mjs', { CHECK_ONLY: '1' });
-  assert.match(out, /1\. The company's provider: 4 Global FinReg Testnet/);
+  assert.match(out, /1\. The company's provider: 4 Global FinReg \(Business ID\)/);
   assert.match(out, /3\. The company verification page opens at \S+/);
   assert.match(out, /CHECK_ONLY: stopping here/);
 });

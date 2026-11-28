@@ -27,8 +27,9 @@ company identities (`kind: 'company'`) and gives each one's display name ("Globa
 
 ```js
 const identityProviders = await (await fetch('https://wallet-proxy.testnet.concordium.com/v2/ip_info')).json();
-const companies = (await new IdentityProviders(identityProviders).list()).filter((p) => p.kind === 'company');
-// → [{ index: 4, name: 'Global FinReg Testnet', display: 'Global FinReg (Business ID)', kind: 'company', … }]
+const identity = new IdentityManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
+const companies = (await identity.getProviders()).filter((p) => p.kind === 'company');   // checked against the chain
+// → [{ id: '4', name: 'Global FinReg (Business ID)', kind: 'company', … }]
 ```
 
 Concordium documents no field that marks a Business ID provider, so the package infers it: the provider's display

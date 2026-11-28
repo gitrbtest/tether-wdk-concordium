@@ -4,7 +4,7 @@
  *
  * Who is who:
  *   WALLET    passes in the identity provider list (here the recorded /v1/ip_info list, sometimes changed on purpose)
- *   PACKAGE   ConcordiumIdentity, which builds requests and recovers identities with the list's keys
+ *   PACKAGE   IdentityManagerConcordium, which builds requests and recovers identities with the list's keys
  *   NODE      the wallet's node connection: the chain's record of the providers and anonymity revokers
  *
  *   WALLET                         PACKAGE                                        NODE
@@ -22,7 +22,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ConcordiumIdentity, IdentityProviders, IdentityProviderError } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium, IdentityProviderError } from '@concordium/wdk-identity-concordium';
+import IdentityProviders from '../../../src/providers/identity-providers.js'; // internal
 import { ipInfoFixture, testnetConfig, recordedNode } from '../../helpers.mjs';
 
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -33,11 +34,11 @@ const chainRecord = () => JSON.parse(readFileSync(new URL('../../fixtures/chain-
 function wallet({ list = ipInfoFixture('testnet'), record = chainRecord(), node } = {}) {
   const chain = node ?? recordedNode('testnet', { providerRecord: record });
   const noFetch = async (url) => { throw new Error(`unexpected request to ${url}`); };
-  const identity = new ConcordiumIdentity(PHRASE, testnetConfig({ identityProviders: list, node: chain }), { fetch: noFetch });
+  const identity = new IdentityManagerConcordium(PHRASE, { ...testnetConfig({ identityProviders: list, node: chain }), fetch: noFetch });
   return { identity, chain };
 }
 
-const request = (identity, providerIndex) => identity.createIdentityRequest({ providerIndex, identityIndex: 0, redirectUri: RETURN });
+const request = (identity, providerIndex) => identity.startVerification({ provider: providerIndex, identityIndex: 0, returnUrl: RETURN });
 
 /** The recorded list with one change, made by `edit` on provider `index`'s entry. */
 function listWith(index, edit) {
@@ -56,9 +57,10 @@ const refused = (pattern) => (e) => {
 // Steps 1-3.
 test('a list that matches the chain is used as before; the chain\'s record is read once per wallet object', async () => {
   const { identity, chain } = wallet();
-  for (const { ipInfo } of ipInfoFixture('testnet')) {
-    const { issuanceUrl } = await request(identity, ipInfo.ipIdentity);
-    assert.ok(issuanceUrl.startsWith('https://'));
+  for (const { ipInfo, metadata } of ipInfoFixture('testnet')) {
+    const { url: issuanceUrl } = await request(identity, ipInfo.ipIdentity);
+    const url = new URL(issuanceUrl);
+    assert.equal(url.origin + url.pathname, metadata.issuanceStart, `provider ${ipInfo.ipIdentity}: its published address`);
   }
   assert.equal(chain.providerCalls, 1, 'read once, then reused');
   identity.dispose();
@@ -69,7 +71,7 @@ test("a provider whose key in the list differs from the chain's is refused; the 
   const list = listWith(0, (e) => { e.ipInfo.ipCdiVerifyKey = 'ab'.repeat(32); });
   const { identity } = wallet({ list });
   await assert.rejects(request(identity, 0), refused(/Identity provider 0 is refused: identity provider 0's keys in the list differ from the chain's record/));
-  assert.ok((await request(identity, 3)).issuanceUrl, 'provider 3 matches, and works');
+  assert.ok((await request(identity, 3)).url, 'provider 3 matches, and works');
   identity.dispose();
 });
 
@@ -104,7 +106,8 @@ test('recoverAll reports a provider that does not match the chain, and does not 
   assert.deepEqual(identities, []);
   assert.equal(problems.length, 1);
   assert.equal(problems[0].providerIndex, 0);
-  assert.ok(problems[0].error instanceof IdentityProviderError);
+  assert.equal(problems[0].identityIndex, null);
+  assert.equal(problems[0].error.constructor, IdentityProviderError);
   assert.match(problems[0].error.message, /keys in the list differ from the chain's record/);
   identity.dispose();
 });
@@ -113,15 +116,28 @@ test('recoverAll reports a provider that does not match the chain, and does not 
 test('if the node cannot be asked, the error is reported and the next use tries again', async () => {
   const node = recordedNode('testnet', { providerRecord: Object.assign(new Error('the node is unreachable'), { code: 'UNAVAILABLE' }) });
   const { identity } = wallet({ node });
-  await assert.rejects(request(identity, 0), /the node is unreachable/);
+  await assert.rejects(request(identity, 0), (e) => e.name === 'IdentityError' && e.reason === 'CHAIN_ERROR' && /the node is unreachable/.test(e.message));
   const healthy = recordedNode('testnet');
   node.getIdentityProviders = healthy.getIdentityProviders;
   node.getAnonymityRevokers = healthy.getAnonymityRevokers;
-  assert.ok((await request(identity, 0)).issuanceUrl, 'works once the node answers');
+  const { url } = await request(identity, 0);
+  assert.equal(new URL(url).origin + new URL(url).pathname, 'https://id-service.testnet.concordium.com/api/v1/identity',
+    'works once the node answers');
   identity.dispose();
 });
 
-test('IdentityProviders used on its own (no node) does not check the list: list() still shows every provider', async () => {
+test("getProviders leaves out a provider whose keys differ from the chain's; the others are listed", async () => {
+  const list = listWith(0, (e) => { e.ipInfo.ipCdiVerifyKey = 'ab'.repeat(32); });
+  const { identity } = wallet({ list });
+  const ids = (await identity.getProviders()).map((p) => p.id);
+  assert.deepEqual(ids, ['3', '5'], 'provider 0 (keys changed) is left out; the others are offered');
+  identity.dispose();
+});
+
+test('the unchecked provider list is internal: the package offers only getProviders, which always checks', async () => {
+  const entry = await import('@concordium/wdk-identity-concordium');
+  assert.equal(entry.IdentityProviders, undefined);
+  // Internally, without a node, nothing is checked (only the operator's provider check and tests use it so).
   const list = listWith(0, (e) => { e.ipInfo.ipCdiVerifyKey = 'ab'.repeat(32); });
   const shown = await new IdentityProviders(list).list();
   assert.deepEqual(shown.map((p) => p.index), list.map((e) => e.ipInfo.ipIdentity));

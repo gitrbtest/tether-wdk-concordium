@@ -153,7 +153,8 @@ test('step 1: Start lists the providers that publish an issuance address', local
   const started = await post(demo, '/api/start');
   assert.equal(started.status, 200);
   assert.equal(started.body.step, 'choose-provider');
-  assert.ok(started.body.providers.length >= 1);
+  assert.deepEqual(started.body.providers.map((p) => [p.index, p.name]),
+    [[0, 'Concordium testnet IP'], [3, 'Digital Trust Solutions TestNet'], [4, 'Global FinReg (Business ID)'], [5, 'Dataspike']]);
   assert.deepEqual(Object.keys(started.body.providers[0]).sort(), ['index', 'name', 'online']);
   assert.equal(started.body.providers.find((p) => p.index === 0).name, 'Concordium testnet IP');
 }));
@@ -355,7 +356,7 @@ test('step 6: Send sends once through the wallet module, then the balances refre
   assert.match(s.activity.at(-1).link, /dhash=b2/);
   assert.equal(s.lastSend.status, 'sent', 'the Send card shows the result in place');
   assert.match(s.lastSend.what, /^1.500000 TN to 3GEmZc57…$/);
-  assert.ok(s.lastSend.balances.plt, 'with the new balance');
+  assert.deepEqual(s.lastSend.balances, { ccd: '40.000000 CCD', plt: '6.500000 TN', cis2: '500 units' }, 'with the new balance');
 }));
 
 test('step 6: a send the account cannot pay the fee for is refused, nothing sent', local, () => withIdentityReady(FUNDED, async (demo, wallet) => {
@@ -423,12 +424,12 @@ test('the story: an opening card, a caption for every step, a closing card', asy
   assert.match(captionFor({ step: 'account' }), /Step 4 of 6/);
   assert.match(captionFor({ step: 'account', busy: 'receiving' }), /Step 5 of 6/, 'step 5 once receiving starts');
   assert.equal(captionFor({ step: 'start' }), '', 'the opening card speaks for itself');
-  assert.ok(STEPS_WITH_CAPTIONS.length === 6);
+  assert.equal(STEPS_WITH_CAPTIONS.length, 6);
   // "Show the code" uses this run's real values.
   const run = { step: 'account', identityIndex: 128286342, identity: { providerIndex: 0 }, account: { address: '4Wp7kYa4x', path: '0/128286342/0', created: true } };
   const step4 = codeFor(run);
   assert.match(step4, /Under the hood · Step 4/, 'each panel says which step it belongs to');
-  assert.match(step4, /createAccount\(\{ providerIndex: 0, identityIndex: 128286342, credNumber: 0 \}\)/);
+  assert.match(step4, /createAccount\(\{ providerIndex: 0, identityIndex: 128286342 \}, \{ index: 0 \}\)/);
   assert.match(step4, /4Wp7kYa4x/);
   assert.doesNotMatch(step4, /getAccountByPath/, 'step 5 is not shown before it happens');
   const step5 = codeFor({ ...run, busy: 'receiving' });
@@ -472,10 +473,11 @@ test('step 3b: the panel shows what the wallet keeps: plain text, NOT encrypted,
   const opened = await storage(demo, 'open');
   assert.equal(opened.status, 200);
   const { kept } = opened.body.storage;
-  assert.ok(kept.characters > 1000);
+  assert.equal(kept.characters, 13931);
   assert.match(kept.preview, /^\{"format":"concordium-wdk-identity"/);
-  assert.ok(kept.searched >= 5, "the identity's own details are searched for (John, 19700101, …)");
-  assert.ok(kept.found.includes('John') && kept.found.includes('19700101'), 'they are readable in the kept text');
+  assert.equal(kept.searched, 7, "the identity's own details are searched for (John, 19700101, …)");
+  assert.deepEqual(kept.found, ['19700101', 'John', '20300101', '20200101', '12345', 'N-1234', 'T-1234'],
+    'all 7 are readable in the kept text');
   assert.ok(kept.where.endsWith(`testnet-0-${RECORDED_IDENTITY}.txt`));
 }));
 
@@ -513,11 +515,11 @@ test('step 3b: its caption and its "Show the code" panel, with this run\'s value
   assert.match(panel, /identity\.exportIdentity\(\{ providerIndex: 0, identityIndex: 42 \}\)/);
   assert.match(panel, /18600 characters/);
   assert.match(panel, /restarted\.importIdentity/);
-  assert.match(panel, /validTo: &#39;202709&#39;/);
+  assert.match(panel, /validTo: \(the end of 2027-09\)/);
   assert.match(panel, /NOT encrypted/);
   const refused = codeFor({ ...run, storage: { ...run.storage, result: { outcome: 'refused', reason: 'not-yours', anotherWallet: true } } });
   assert.match(refused, /Another wallet/);
-  assert.match(refused, /IdentityStorageError, reason &#39;not-yours&#39;/);
+  assert.match(refused, /IdentityStorageError, concordiumReason &#39;not-yours&#39;/);
   assert.doesNotMatch(panel, /encrypted: false|decrypt/, 'no encryption any more');
   assert.doesNotMatch(panel, /saveIdentity|loadIdentity|Store/, 'no store any more');
 });

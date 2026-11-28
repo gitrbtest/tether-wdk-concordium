@@ -15,7 +15,7 @@
  *   IDENTITY_FOLDER  folder where the samples keep exported identities (default ./demo-identities)
  */
 import {
-  ConcordiumIdentity,
+  IdentityManagerConcordium,
   IdentityStorageError,
   CONCORDIUM_TESTNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
@@ -50,11 +50,11 @@ const identityIndex = Number(process.env.IDENTITY_INDEX);
 // The identity provider list: the package does not fetch it. The wallet does (here from the wallet-proxy, once)
 // and passes it in; only its shape matters.
 const identityProviders = await (await fetch('https://wallet-proxy.testnet.concordium.com/v2/ip_info')).json();
-// A brand-new ConcordiumIdentity, as when a wallet app starts again: it holds nothing yet, only the seed phrase.
+// A brand-new IdentityManagerConcordium, as when a wallet app starts again: it holds nothing yet, only the seed phrase.
 // The wallet's own connection to a Concordium node (here Concordium's public testnet node): the package never
 // opens one itself.
 const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
-const identity = new ConcordiumIdentity(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
+const identity = new IdentityManagerConcordium(seedPhrase, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node });
 
 try {
   // The wallet's own copy: here, the text file verify-identity kept (a real wallet reads it from wherever it keeps it).
@@ -73,7 +73,7 @@ try {
   // IdentityStorageError: the text cannot be used (another seed phrase's identity, another network, or not an
   // exported identity at all): the package refuses it rather than use it.
   if (e instanceof IdentityStorageError) {
-    console.error(`IdentityStorageError (${e.reason}): ${e.message}`);
+    console.error(`IdentityStorageError (${e.concordiumReason}): ${e.message}`);
   } else {
     console.error('Failed:', e.message);
   }

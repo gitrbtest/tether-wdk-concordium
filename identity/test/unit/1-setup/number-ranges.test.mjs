@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import ConcordiumIdentity from '../../../src/ConcordiumIdentity.js';
+import IdentityManagerConcordium from '../../../src/identity-manager-concordium.js';
 import { requireIndex, MAX_KEY_INDEX, MAX_CRED_NUMBER } from '../../../src/shared/inputs.js';
 import { testnetConfig, walletWithRecordedIdentity, RECORDED_IDENTITY } from '../../helpers.mjs';
 
@@ -22,20 +22,20 @@ test('the limits: provider and identity numbers up to 2147483647, account number
 });
 
 test('an identity request for a number the SDK would reduce is refused, not built with another identity\'s keys', async () => {
-  const identity = new ConcordiumIdentity(PHRASE, testnetConfig());
+  const identity = new IdentityManagerConcordium(PHRASE, testnetConfig());
   for (const identityIndex of [2 ** 31, 2 ** 32 + 1]) {
-    await assert.rejects(() => identity.createIdentityRequest({ providerIndex: 0, identityIndex, redirectUri: RETURN }),
+    await assert.rejects(() => identity.startVerification({ provider: 0, identityIndex, returnUrl: RETURN }),
       /identityIndex must be at most 2147483647/);
   }
-  await assert.rejects(() => identity.createIdentityRequest({ providerIndex: 2 ** 31, identityIndex: 0, redirectUri: RETURN }),
+  await assert.rejects(() => identity.startVerification({ provider: 2 ** 31, identityIndex: 0, returnUrl: RETURN }),
     /providerIndex must be at most 2147483647/);
   identity.dispose();
 });
 
 test('an account or a proof for an account number above 255 is refused before anything is built or sent', async () => {
   const wallet = await walletWithRecordedIdentity();
-  await assert.rejects(() => wallet.createAccount({ ...RECORDED_IDENTITY, credNumber: 256 }), /credNumber must be at most 255/);
-  await assert.rejects(() => wallet.prove({ ...RECORDED_IDENTITY, credNumber: 271, request: {} }),
+  await assert.rejects(() => wallet.createAccount(RECORDED_IDENTITY, { index: 256 }), /credNumber must be at most 255/);
+  await assert.rejects(() => wallet.prove(RECORDED_IDENTITY, {}, { credNumber: 271 }),
     /credNumber must be at most 255/);
   wallet.dispose();
 });

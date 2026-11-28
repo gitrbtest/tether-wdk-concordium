@@ -4,10 +4,13 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IdentityProviders, IdentityProviderError, ConcordiumIdentity } from '@concordium/wdk-identity-concordium';
+import { IdentityProviderError, IdentityManagerConcordium } from '@concordium/wdk-identity-concordium';
+import IdentityProviders from '../../../src/providers/identity-providers.js'; // internal: what getProviders is built on
 import { ipInfoFixture, testnetConfig } from '../../helpers.mjs';
 import { readFileSync } from 'node:fs';
 import { providerKind } from '../../../src/providers/provider-kind.js';
+
+const PHRASE_FOR_PROVIDERS = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
 test('list reports every provider in the list with its published addresses', async () => {
   for (const network of ['testnet', 'mainnet']) {
@@ -111,10 +114,10 @@ test('a list in the wrong shape is refused when it is passed in, naming what is 
   }
 });
 
-test('ConcordiumIdentity checks the list in its configuration when it is created, before anything else', () => {
-  assert.throws(() => new ConcordiumIdentity('abandon '.repeat(11) + 'about', testnetConfig({ identityProviders: undefined })),
+test('IdentityManagerConcordium checks the list in its configuration when it is created, before anything else', () => {
+  assert.throws(() => new IdentityManagerConcordium('abandon '.repeat(11) + 'about', testnetConfig({ identityProviders: undefined })),
     /config\.identityProviders is required/);
-  assert.throws(() => new ConcordiumIdentity('abandon '.repeat(11) + 'about', testnetConfig({ identityProviders: [{}] })),
+  assert.throws(() => new IdentityManagerConcordium('abandon '.repeat(11) + 'about', testnetConfig({ identityProviders: [{}] })),
     /config\.identityProviders \[0\] has no ipInfo/);
 });
 
@@ -130,7 +133,7 @@ test('the v2 list: every provider, with Global FinReg as a company (Business ID)
   assert.deepEqual(testnet.map((p) => [p.index, p.kind]), [[0, 'person'], [3, 'person'], [4, 'company'], [5, 'person']]);
   const finreg = testnet.find((p) => p.index === 4);
   assert.deepEqual([finreg.name, finreg.display], ['Global FinReg Testnet', 'Global FinReg (Business ID)']);
-  assert.match(finreg.issuanceStart, /\/company$/);
+  assert.equal(finreg.issuanceStart, 'https://ccdtest.globalfinreg.com/ccd-id-provider/v1/company');
   const mainnet = await new IdentityProviders(v2List('mainnet')).list();
   assert.deepEqual(mainnet.map((p) => [p.index, p.kind]), [[2, 'person'], [1, 'person'], [3, 'company']]);
 });
@@ -153,4 +156,21 @@ test('providerKind: "Business ID" in the display name, or an issuance address en
   assert.equal(providerKind(entry({ issuanceStart: 'https://companyhouse.example/v1/identity' })), 'person', 'only the path counts');
   assert.equal(providerKind(entry({})), 'person');
   assert.equal(providerKind({ ipInfo: { metadata: { display: 'X (Business ID)' } } }), 'company', 'ipInfo-level metadata too');
+});
+
+test('getProviders: each provider the user can verify with, checked against the chain, with its kind (person or company)', async () => {
+  const identity = new IdentityManagerConcordium(PHRASE_FOR_PROVIDERS, testnetConfig({ identityProviders: v2List('testnet') }));
+  const providers = await identity.getProviders();
+  assert.deepEqual(providers.map((p) => [p.id, p.kind]), [['0', 'person'], ['3', 'person'], ['4', 'company'], ['5', 'person']]);
+  assert.equal(providers.find((p) => p.id === '4').name, 'Global FinReg (Business ID)', 'the display name, when published');
+  identity.dispose();
+});
+
+test('getProviders leaves out a provider with no verification page (it cannot be verified with)', async () => {
+  const list = ipInfoFixture('testnet');
+  delete list.find((e) => e.ipInfo.ipIdentity === 0).metadata.issuanceStart;
+  const identity = new IdentityManagerConcordium(PHRASE_FOR_PROVIDERS, testnetConfig({ identityProviders: list }));
+  const ids = (await identity.getProviders()).map((p) => p.id);
+  assert.deepEqual(ids, ['3', '5'], 'provider 0 (no verification page) is left out');
+  identity.dispose();
 });

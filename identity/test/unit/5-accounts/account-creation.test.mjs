@@ -1,18 +1,19 @@
 /**
- * ConcordiumIdentity.createAccount: the checks made before anything is sent, "already exists", several
+ * IdentityManagerConcordium.createAccount: the checks made before anything is sent, "already exists", several
  * accounts, revealed attributes, and the whole path to a final account. Uses the recorded testnet identity
- * and a scripted wallet-proxy; nothing is sent anywhere.
+ * and a pretend node; nothing is sent anywhere.
  */
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  ConcordiumIdentity,
+  IdentityManagerConcordium,
   AccountCreationError,
   CONCORDIUM_TESTNET_IDENTITY_CONFIG,
 } from '@concordium/wdk-identity-concordium';
 import { hasExpired } from '../../../src/issuance/identity-object.js';
-import { testnetConfig, recordedNode, SIGNATURE_NOT_CHECKED } from '../../helpers.mjs';
+import { testnetConfig, recordedNode, IdentityManagerWithoutSignatureCheck, replyWith } from '../../helpers.mjs';
 
 const TEST_PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const CODE_URI = 'https://id-service.testnet.concordium.com/api/v1/identity/51cf6074722e6685934b4d06fba5baf0045d1d8130ead5ba7fac04dabff9ba3a';
@@ -23,7 +24,7 @@ const issuedReply = () => JSON.parse(readFileSync(new URL('../../fixtures/identi
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 
 /**
- * A ConcordiumIdentity holding the recorded identity, with a pretend node (see recordedNode in helpers.mjs):
+ * A IdentityManagerConcordium holding the recorded identity, with a pretend node (see recordedNode in helpers.mjs):
  * `exists` answers the account lookup (true, false, or an Error: the node unreachable), `send` the sending,
  * `statuses` the status checks. `editIdentity` can change the identity before it is collected (e.g. its validTo).
  * `node` records what was asked of it; `sent()` lists the credentials sent.
@@ -36,8 +37,8 @@ async function identityHolding({ exists = false, send, statuses, editIdentity } 
     return json(200, reply);
   };
   const node = recordedNode('testnet', { accountExists: () => exists, send, statuses });
-  const identity = new ConcordiumIdentity(TEST_PHRASE, testnetConfig({ node }), { fetch, ...(editIdentity ? SIGNATURE_NOT_CHECKED : {}) });
-  await identity.waitForIdentity(CODE_URI, { ...ISSUED_FOR, intervalMs: 1 });
+  const identity = new (editIdentity ? IdentityManagerWithoutSignatureCheck : IdentityManagerConcordium)(TEST_PHRASE, { ...testnetConfig({ node }), fetch });
+  await identity.completeVerification(ISSUED_FOR, replyWith(CODE_URI), { intervalMs: 1 });
   return { identity, node, sent: () => node.sent };
 }
 
@@ -47,11 +48,11 @@ const revealsCountryDK = (payload) => {
   for (let i = 0; i + look.length <= payload.length; i++) if (look.every((b, j) => payload[i + j] === b)) return true;
   return false;
 };
-// Account 0 unless a test names another: always passed explicitly, as the package has no default account number.
-const create = (identity, options = {}) => identity.createAccount({ ...ISSUED_FOR, credNumber: 0, intervalMs: 1, ...options });
+// Account 0 unless a test names another (without index, createAccount takes the next free one, as nextCredNumber gives it).
+const create = (identity, options = {}) => identity.createAccount(ISSUED_FOR, { index: 0, intervalMs: 1, ...options });
 const rejectsWith = (promise, reason, check = () => true) => assert.rejects(promise, (e) => {
   assert.ok(e instanceof AccountCreationError, e.message);
-  assert.equal(e.reason, reason, e.message);
+  assert.equal(e.concordiumReason, reason, e.message);
   return check(e) !== false;
 });
 
@@ -62,12 +63,13 @@ test('an account is created from the held identity: sent, final, and its address
   assert.deepEqual({ ...account, transactionHash: undefined }, {
     ...ISSUED_FOR, credNumber: 0, path: '0/334563111/0', address: ACCOUNT_0, created: true, transactionHash: undefined, blockHash: 'b1'.repeat(32),
   });
-  assert.match(account.transactionHash, /^[0-9a-f]{64}$/);
-  // the form the wallet package's getAccountByPath accepts (its own check, copied): "provider/identity/cred"
-  assert.match(account.path, /^(0|[1-9]\d*)\/(0|[1-9]\d*)\/(0|[1-9]\d*)$/);
+  // The hash names exactly what was sent: SHA-256 of the block item (kind 1, the expiry as 8 bytes, the credential).
+  // (The credential itself is checked in credential.test.mjs.)
+  assert.equal(sent().length, 1, 'sent once');
   const [{ payload, expiry }] = sent();
-  assert.ok(payload instanceof Uint8Array && payload.length > 1000, 'the signed credential, as bytes for the node');
-  assert.ok(expiry?.expiryEpochSeconds > 0n, 'with its expiry');
+  const expiryBytes = Buffer.alloc(8);
+  expiryBytes.writeBigUInt64BE(expiry.expiryEpochSeconds);
+  assert.equal(account.transactionHash, createHash('sha256').update(Buffer.concat([Buffer.from([1]), expiryBytes, payload])).digest('hex'));
   assert.equal(revealsCountryDK(payload), false, 'nothing revealed by default');
 });
 
@@ -79,15 +81,15 @@ test('an account that already exists is returned, and nothing is sent', async ()
 
 test('several accounts under one identity: each account number has its own address', async () => {
   const { identity } = await identityHolding();
-  const second = await create(identity, { credNumber: 1 });
+  const second = await create(identity, { index: 1 });
   assert.equal(second.credNumber, 1);
   assert.equal(second.path, '0/334563111/1', "the path the wallet package's getAccountByPath takes");
-  assert.notEqual(second.address, ACCOUNT_0);
+  assert.equal(second.address, '3K1RwiwvRXSjLXCY6HURKiXSrxvCpGtahTkSioCdqsttwZ5EQf', 'account 1 of this identity');
 });
 
 test('an account number not below maxAccounts is refused before anything is sent', async () => {
   const { identity, node } = await identityHolding();
-  await rejectsWith(create(identity, { credNumber: 200 }), 'max-accounts', (e) => /200 accounts/.test(e.message));
+  await rejectsWith(create(identity, { index: 200 }), 'max-accounts', (e) => /200 accounts/.test(e.message));
   assert.deepEqual([node.accountsAsked.length, node.sent.length], [0, 0], 'nothing asked, nothing sent');
 });
 
@@ -137,20 +139,28 @@ test('after a restart: import the exported identity in a new object, then create
   const kept = await first.identity.exportIdentity(ISSUED_FOR); // what the wallet keeps, its own way
   first.identity.dispose();
 
-  const restarted = new ConcordiumIdentity(TEST_PHRASE, testnetConfig(), {
-    fetch: async (url) => { throw new Error(`no network in this test: ${url}`); },
+  const restarted = new IdentityManagerConcordium(TEST_PHRASE, {
+    ...testnetConfig(), fetch: async (url) => { throw new Error(`no network in this test: ${url}`); },
   });
   await restarted.importIdentity(kept);
   assert.equal((await create(restarted)).address, ACCOUNT_0);
 });
 
 test('clear errors: no identity held, bad inputs, a disposed identity', async () => {
-  const empty = new ConcordiumIdentity(TEST_PHRASE, testnetConfig(), { fetch: async () => { throw new Error('no network'); } });
+  const empty = new IdentityManagerConcordium(TEST_PHRASE, { ...testnetConfig(), fetch: async () => { throw new Error('no network'); } });
   await assert.rejects(create(empty), /No identity is held for provider 0, identity 334563111/);
-  await assert.rejects(create(empty, { credNumber: -1 }), /credNumber/);
-  // No default account number: leaving it out is an error that says how to find one.
-  await assert.rejects(empty.createAccount({ ...ISSUED_FOR }), /credNumber is required: .*nextCredNumber/);
-  await assert.rejects(empty.createAccount({ providerIndex: 0, credNumber: 0 }), /identityIndex is required/);
+  await assert.rejects(create(empty, { index: -1 }), /credNumber/);
+  // No account number: the identity is needed first; the next free one is not looked up without it.
+  await assert.rejects(empty.createAccount(ISSUED_FOR), /No identity is held for provider 0, identity 334563111/);
+  let lookups = 0;
+  const counting = new IdentityManagerConcordium(TEST_PHRASE, {
+    ...testnetConfig({ node: recordedNode('testnet', { accountExists: () => { lookups++; return false; } }) }),
+    fetch: async () => { throw new Error('no network'); },
+  });
+  await assert.rejects(counting.createAccount(ISSUED_FOR), (e) => e.reason === 'IDENTITY_NOT_FOUND');
+  assert.equal(lookups, 0, 'no account is looked up on chain for an identity that is not held');
+  counting.dispose();
+  await assert.rejects(empty.createAccount({ providerIndex: 0 }, { index: 0 }), /identityIndex is required/);
   await assert.rejects(create(empty, { revealAttributes: 'dob' }), /revealAttributes/);
   empty.dispose();
   await assert.rejects(create(empty), /disposed/);

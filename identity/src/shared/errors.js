@@ -1,16 +1,61 @@
+import { IdentityError, IdentityErrorReason } from '@tetherto/wdk-wallet/identity'
+
+/**
+ * The package's errors. Each is a WDK `IdentityError`: its `reason` is WDK's (`IdentityErrorReason`, the same for
+ * every chain), and `concordiumReason` says more precisely what happened on Concordium (e.g. 'max-accounts').
+ */
+
+const R = IdentityErrorReason
+
+/** WDK's reason for a Concordium reason: `map[concordiumReason]`, or `map['*']`. */
+const wdkReason = (map, concordiumReason) => map[concordiumReason] ?? map['*']
+
+/** WDK's reason for each of IdentityIssuanceError's Concordium reasons. */
+const IDENTITY_ISSUANCE_ERROR_REASONS = {
+  rejected: R.VERIFICATION_REJECTED, 'not-genuine': R.VERIFICATION_REJECTED, 'not-yours': R.VERIFICATION_REJECTED, '*': R.PROVIDER_ERROR
+}
+
+/** WDK's reason for each of IdentityRecoveryError's Concordium reasons. */
+const IDENTITY_RECOVERY_ERROR_REASONS = { 'not-yours': R.IDENTITY_NOT_FOUND, node: R.CHAIN_ERROR, '*': R.PROVIDER_ERROR }
+
+/** WDK's reason for each of ProofError's Concordium reasons. */
+const PROOF_ERROR_REASONS = {
+  'invalid-request': R.INVALID_REQUEST,
+  'unknown-attribute': R.INVALID_REQUEST,
+  'anchor-not-found': R.INVALID_REQUEST,
+  'anchor-mismatch': R.INVALID_REQUEST,
+  'anchor-failed': R.INVALID_REQUEST,
+  'outcome-unknown': R.CHAIN_ERROR,
+  'not-held': R.IDENTITY_NOT_FOUND,
+  'identity-expired': R.IDENTITY_EXPIRED,
+  node: R.CHAIN_ERROR,
+  '*': R.CANNOT_PROVE
+}
+
+/** WDK's reason for each of AccountCreationError's Concordium reasons. */
+const ACCOUNT_CREATION_ERROR_REASONS = {
+  'identity-expired': R.IDENTITY_EXPIRED,
+  'max-accounts': R.ACCOUNT_LIMIT_REACHED,
+  'unknown-attribute': R.INVALID_REQUEST,
+  '*': R.CHAIN_ERROR
+}
+
+/** WDK's reason for each of IdentityStorageError's Concordium reasons. */
+const IDENTITY_STORAGE_ERROR_REASONS = { '*': R.IDENTITY_NOT_FOUND }
+
 /**
  * Thrown when an identity provider cannot be used: it is not in the provider list, its published data is
  * incomplete, or its keys (or its anonymity revokers' keys) differ from the chain's record. Carries the index.
  */
-export class IdentityProviderError extends Error {
+export class IdentityProviderError extends IdentityError {
   /**
    * @param {string} message
    * @param {number} [providerIndex]
    */
-  constructor(message, providerIndex) {
-    super(message);
-    this.name = 'IdentityProviderError';
-    this.providerIndex = providerIndex;
+  constructor (message, providerIndex) {
+    super(message, { reason: R.PROVIDER_ERROR })
+    this.name = 'IdentityProviderError'
+    this.providerIndex = providerIndex
   }
 }
 
@@ -18,25 +63,26 @@ export class IdentityProviderError extends Error {
  * Thrown when an identity is not issued: the provider reported an error,
  * rejected the verification, or the wait timed out or was cancelled; or the identity collected is not genuine
  * (`not-genuine`: its provider's signature does not fit it).
- * `reason` says which; `code` and `detail` carry what the provider said, if anything.
+ * `concordiumReason` says which; `code` and `detail` carry what the provider said, if anything.
  */
-export class IdentityIssuanceError extends Error {
+export class IdentityIssuanceError extends IdentityError {
   /**
    * @param {string} message
-   * @param {{ reason: 'provider-error' | 'rejected' | 'timeout' | 'cancelled' | 'not-genuine', code?: string, detail?: string }} info
+   * @param {{ concordiumReason: 'provider-error' | 'rejected' | 'timeout' | 'cancelled' | 'not-genuine' | 'not-yours', code?: string, detail?: string }} info
    */
-  constructor(message, { reason, code, detail } = {}) {
-    super(message);
-    this.name = 'IdentityIssuanceError';
-    this.reason = reason;
-    this.code = code;
-    this.detail = detail;
+  constructor (message, { concordiumReason, code, detail, cause } = {}) {
+    super(message, { reason: wdkReason(IDENTITY_ISSUANCE_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
+    this.name = 'IdentityIssuanceError'
+    /** What happened on Concordium, more precisely than `reason` (WDK's). */
+    this.concordiumReason = concordiumReason
+    this.code = code
+    this.detail = detail
   }
 }
 
 /**
  * Thrown when an identity cannot be recovered from its provider. If the provider has no such identity,
- * recovery returns null instead of throwing. `reason` says what went wrong:
+ * recovery returns null instead of throwing. `concordiumReason` says what went wrong:
  * - provider-error: the provider answered with an error, or with something that is not an identity
  *   (`status` and `detail` carry what it said)
  * - not-yours: the provider returned an identity that does not belong to this wallet's seed
@@ -45,22 +91,23 @@ export class IdentityIssuanceError extends Error {
  * - node: finding accounts, the Concordium node could not be asked (`detail` has what it said)
  * - cancelled: the wallet cancelled it (its AbortSignal)
  */
-export class IdentityRecoveryError extends Error {
+export class IdentityRecoveryError extends IdentityError {
   /**
    * @param {string} message
-   * @param {{ reason: 'provider-error' | 'not-yours' | 'not-genuine' | 'network' | 'node' | 'cancelled', status?: number, detail?: string }} info
+   * @param {{ concordiumReason: 'provider-error' | 'not-yours' | 'not-genuine' | 'network' | 'node' | 'cancelled', status?: number, detail?: string }} info
    */
-  constructor(message, { reason, status, detail } = {}) {
-    super(message);
-    this.name = 'IdentityRecoveryError';
-    this.reason = reason;
-    this.status = status;
-    this.detail = detail;
+  constructor (message, { concordiumReason, status, detail, cause } = {}) {
+    super(message, { reason: wdkReason(IDENTITY_RECOVERY_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
+    this.name = 'IdentityRecoveryError'
+    /** What happened on Concordium, more precisely than `reason` (WDK's). */
+    this.concordiumReason = concordiumReason
+    this.status = status
+    this.detail = detail
   }
 }
 
 /**
- * Thrown when a proof cannot be asked for or made. `reason` says why:
+ * Thrown when a proof cannot be asked for or made. `concordiumReason` says why:
  * - invalid-request: the website's request is not one the package understands (it says what is wrong)
  * - unknown-attribute: the request names an attribute an identity does not have
  * - not-held: no identity is held for that provider and identity number (verify, load or recover it first)
@@ -81,25 +128,33 @@ export class IdentityRecoveryError extends Error {
  * - anchor-mismatch: the anchor is on chain but does not record this question (it was changed after
  *   the website recorded it, or the anchor is another transaction); do not answer
  * - anchor-failed (the website's side): recording the question on chain failed: the node refused the
- *   anchor, or it was rejected on chain (e.g. not enough CCD for the fee; `detail` says)
+ *   anchor (nothing sent), or it was rejected on chain (e.g. not enough CCD for the fee; `detail` says, and
+ *   `transactionHash` names it: its fee was paid)
+ * - outcome-unknown (the website's side): the anchor was sent, or sending it failed in a way that does not say
+ *   whether it arrived, and whether it is final is not known (`transactionHash` names it): look it up before
+ *   recording the question again
+ * Carries the anchor's `transactionHash` once it may be on chain.
  */
-export class ProofError extends Error {
+export class ProofError extends IdentityError {
   /**
    * @param {string} message
-   * @param {{ reason: 'invalid-request' | 'unknown-attribute' | 'not-held' | 'identity-expired' | 'provider-not-accepted'
-   *   | 'cannot-prove' | 'node' | 'account-only' | 'identity-only' | 'anchor-not-found' | 'anchor-mismatch' | 'anchor-failed',
-   *   detail?: string }} info
+   * @param {{ concordiumReason: 'invalid-request' | 'unknown-attribute' | 'not-held' | 'identity-expired' | 'provider-not-accepted'
+   *   | 'cannot-prove' | 'node' | 'account-only' | 'identity-only' | 'anchor-not-found' | 'anchor-mismatch' | 'anchor-failed'
+   *   | 'outcome-unknown', detail?: string, transactionHash?: string }} info
    */
-  constructor(message, { reason, detail } = {}) {
-    super(message);
-    this.name = 'ProofError';
-    this.reason = reason;
-    this.detail = detail;
+  constructor (message, { concordiumReason, detail, transactionHash, cause } = {}) {
+    super(message, { reason: wdkReason(PROOF_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
+    this.name = 'ProofError'
+    /** What happened on Concordium, more precisely than `reason` (WDK's). */
+    this.concordiumReason = concordiumReason
+    this.detail = detail
+    /** The anchor's transaction hash (hex), once it may be on chain ('anchor-failed' on chain, 'outcome-unknown'). */
+    this.transactionHash = transactionHash
   }
 }
 
 /**
- * Thrown when an account is not created from an identity. `reason` says why. Found before anything is sent:
+ * Thrown when an account is not created from an identity. `concordiumReason` says why. Found before anything is sent:
  * - 'identity-expired': the identity's validTo month has passed (verify again for a new identity)
  * - 'max-accounts': the account number is not below the identity's maxAccounts
  * - 'unknown-attribute': an attribute to reveal is not one the identity holds (`detail` names it)
@@ -108,40 +163,46 @@ export class ProofError extends Error {
  * - expired: the credential was not included on chain before its expiry time
  * - timeout: the wait ended before the account was final; it may still be created (ask again)
  * - cancelled: the wait was cancelled; if the credential was sent, the account may still be created
- * - node: the Concordium node could not be asked, or answered unexpectedly (`detail` has what it said)
+ * - outcome-unknown: the credential was sent, or sending it failed in a way that does not say whether it arrived,
+ *   and the node could then not be asked, or answered unexpectedly (`detail` has what it said); the account may
+ *   still be created (ask again with the same account number)
+ * Before anything is sent:
+ * - node: the Concordium node could not be asked (`detail` has what it said); nothing was sent
  * Carries the new account's `address` and the `transactionHash` when they are known.
  */
-export class AccountCreationError extends Error {
+export class AccountCreationError extends IdentityError {
   /**
    * @param {string} message
-   * @param {{ reason: 'identity-expired' | 'max-accounts' | 'unknown-attribute'
-   *   | 'rejected' | 'expired' | 'timeout' | 'cancelled' | 'node',
+   * @param {{ concordiumReason: 'identity-expired' | 'max-accounts' | 'unknown-attribute'
+   *   | 'rejected' | 'expired' | 'timeout' | 'cancelled' | 'outcome-unknown' | 'node',
    *   address?: string, transactionHash?: string, detail?: string }} info
    */
-  constructor(message, { reason, address, transactionHash, detail } = {}) {
-    super(message);
-    this.name = 'AccountCreationError';
-    this.reason = reason;
-    this.address = address;
-    this.transactionHash = transactionHash;
-    this.detail = detail;
+  constructor (message, { concordiumReason, address, transactionHash, detail, cause } = {}) {
+    super(message, { reason: wdkReason(ACCOUNT_CREATION_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
+    this.name = 'AccountCreationError'
+    /** What happened on Concordium, more precisely than `reason` (WDK's). */
+    this.concordiumReason = concordiumReason
+    this.address = address
+    this.transactionHash = transactionHash
+    this.detail = detail
   }
 }
 
 /**
- * Thrown when importIdentity cannot take an exported identity back. `reason` says why:
+ * Thrown when importIdentity cannot take an exported identity back. `concordiumReason` says why:
  * - unreadable: not an exported identity, for another network, changed or damaged, or an unknown format version
  * - not-yours: an exported identity that does not belong to this wallet's seed phrase
  * - not-genuine: its provider's signature does not fit it (changed since it was issued, or forged)
  */
-export class IdentityStorageError extends Error {
+export class IdentityStorageError extends IdentityError {
   /**
    * @param {string} message
-   * @param {{ reason: 'unreadable' | 'not-yours' | 'not-genuine' }} info
+   * @param {{ concordiumReason: 'unreadable' | 'not-yours' | 'not-genuine' }} info
    */
-  constructor(message, { reason } = {}) {
-    super(message);
-    this.name = 'IdentityStorageError';
-    this.reason = reason;
+  constructor (message, { concordiumReason, cause } = {}) {
+    super(message, { reason: wdkReason(IDENTITY_STORAGE_ERROR_REASONS, concordiumReason), ...(cause ? { cause } : {}) })
+    this.name = 'IdentityStorageError'
+    /** What happened on Concordium, more precisely than `reason` (WDK's). */
+    this.concordiumReason = concordiumReason
   }
 }

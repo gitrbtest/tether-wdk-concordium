@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ConcordiumIdentity, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
 import { checkProvider, CHECK_REDIRECT_URI } from '../../../scripts/lib/provider-check.mjs';
 import { ipInfoFixture, walletProxyFetch, testnetConfig } from '../../helpers.mjs';
 
@@ -19,9 +19,9 @@ const ISSUANCE_START = 'https://id-service.testnet.concordium.com/api/v1/identit
  */
 function setup(hops, { buildRequest = false, ipInfo } = {}) {
   const { fetch: fakeWalletProxy } = walletProxyFetch('testnet');
-  const identity = new ConcordiumIdentity(TEST_PHRASE, testnetConfig(ipInfo ? { identityProviders: ipInfo } : {}), { fetch: fakeWalletProxy });
+  const identity = new IdentityManagerConcordium(TEST_PHRASE, { ...testnetConfig(ipInfo ? { identityProviders: ipInfo } : {}), fetch: fakeWalletProxy });
   if (!buildRequest) {
-    identity.createIdentityRequest = async () => ({ issuanceUrl: `${ISSUANCE_START}?state=%7B%7D` });
+    identity.startVerification = async ({ provider }) => ({ url: `${ISSUANCE_START}?state=%7B%7D`, identity: { providerIndex: Number(provider), identityIndex: 0 } });
   }
   const visited = [];
   const fakeProviderFetch = async (url, options) => {

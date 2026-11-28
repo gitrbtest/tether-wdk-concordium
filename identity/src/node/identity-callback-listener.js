@@ -8,14 +8,14 @@
  * ---------------------
  * The user verifies their identity in a web browser. When they have finished,
  * the identity provider sends the browser back to the wallet: to the return
- * address the wallet chose (the redirectUri given to createIdentityRequest),
+ * address the wallet chose (the returnUrl given to startVerification),
  * with the provider's reply added after a `#`. This return is the "identity
  * callback". For example:
  *
  *   http://127.0.0.1:53817/identity-callback/9f2c…#code_uri=https://id-service…
  *
  * The wallet needs that whole address, including the part after `#`, to collect
- * the identity (retrieveIdentity). But browsers never send the part after `#` to
+ * the identity (completeVerification). But browsers never send the part after `#` to
  * the server they visit; it stays inside the browser. A plain web server at the
  * return address would see only `/identity-callback/9f2c…` and lose the reply.
  * (A mobile app avoids this because it controls its own web view and sees the
@@ -40,14 +40,15 @@
  * - Takes only an address that starts with its own return address, up to a
  *   limited size. Anything else is refused, and it keeps waiting for the real one.
  */
-import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
-import { IdentityIssuanceError } from '../shared/errors.js';
+import { ValueError } from '@tetherto/wdk-wallet'
+import { createServer } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { IdentityIssuanceError } from '../shared/errors.js'
 
-const HOST = '127.0.0.1';
-const PATH_PREFIX = '/identity-callback/';
-const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
-const MAX_BODY_BYTES = 16 * 1024;
+const HOST = '127.0.0.1'
+const PATH_PREFIX = '/identity-callback/'
+const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000
+const MAX_BODY_BYTES = 16 * 1024
 
 const PAGE = `<!doctype html>
 <html lang="en">
@@ -67,25 +68,25 @@ fetch(location.pathname, { method: 'POST', headers: { 'content-type': 'text/plai
 </script>
 </body>
 </html>
-`;
+`
 
 const PAGE_HEADERS = {
   'content-type': 'text/html; charset=utf-8',
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
-  'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
-};
-
-function cancelledError() {
-  return new IdentityIssuanceError('Waiting for the identity callback was cancelled.', { reason: 'cancelled' });
+  'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'"
 }
 
-function requireOptions({ port, timeoutMs }) {
+function cancelledError () {
+  return new IdentityIssuanceError('Waiting for the identity callback was cancelled.', { concordiumReason: 'cancelled' })
+}
+
+function requireOptions ({ port, timeoutMs }) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error('port must be an integer from 0 to 65535 (0 picks a free port).');
+    throw new ValueError('port must be an integer from 0 to 65535 (0 picks a free port).')
   }
   if (typeof timeoutMs !== 'number' || !(timeoutMs > 0)) {
-    throw new Error('timeoutMs must be a positive number.');
+    throw new ValueError('timeoutMs must be a positive number.')
   }
 }
 
@@ -93,98 +94,96 @@ function requireOptions({ port, timeoutMs }) {
  * Start listening for the provider's callback on this machine.
  *
  * @param {object} [options]
- * @param {number} [options.port=0]  port on 127.0.0.1; 0 picks a free one
- * @param {number} [options.timeoutMs=900000]  stop waiting after this long (default 15 minutes)
- * @param {AbortSignal} [options.signal]  cancels the wait (e.g. a Cancel button)
+ * @param {number} [options.port] - port on 127.0.0.1; 0 picks a free one (default: 0)
+ * @param {number} [options.timeoutMs] - stop waiting after this long (default 15 minutes) (default: 900000)
+ * @param {AbortSignal} [options.signal] - cancels the wait (e.g. a Cancel button)
  * @returns {Promise<{ redirectUri: string, callback: Promise<string>, close: () => void }>}
- *   `redirectUri` goes to createIdentityRequest; `callback` resolves with the full address
- *   the browser arrived at (pass it to retrieveIdentity) and rejects with IdentityIssuanceError
- *   reason 'timeout' or 'cancelled'; `close()` stops listening early.
+ *   `redirectUri` goes to startVerification (as its returnUrl); `callback` resolves with the full address
+ *   the browser arrived at (pass it to completeVerification) and rejects with IdentityIssuanceError
+ *   concordiumReason 'timeout' or 'cancelled'; `close()` stops listening early.
  */
-export async function listenForIdentityCallback({ port = 0, timeoutMs = DEFAULT_TIMEOUT_MS, signal } = {}) {
-  requireOptions({ port, timeoutMs });
-  if (signal?.aborted) throw cancelledError();
+export async function listenForIdentityCallback ({ port = 0, timeoutMs = DEFAULT_TIMEOUT_MS, signal } = {}) {
+  requireOptions({ port, timeoutMs })
+  if (signal?.aborted) throw cancelledError()
 
-  const path = PATH_PREFIX + randomBytes(16).toString('hex');
-  let redirectUri;
-  let settled = false;
-  let resolveCallback;
-  let rejectCallback;
-  const callback = new Promise((resolve, reject) => { resolveCallback = resolve; rejectCallback = reject; });
-  callback.catch(() => {}); // a wallet that never awaits the callback gets no unhandled rejection
+  const path = PATH_PREFIX + randomBytes(16).toString('hex')
+  let settled = false
+  let resolveCallback
+  let rejectCallback
+  const callback = new Promise((resolve, reject) => { resolveCallback = resolve; rejectCallback = reject })
+  callback.catch(() => {}) // a wallet that never awaits the callback gets no unhandled rejection
 
   const server = createServer((request, response) => {
-    const { pathname } = new URL(request.url, 'http://placeholder');
+    const { pathname } = new URL(request.url, 'http://placeholder')
     // Only our own address (also guards against other sites reaching it through DNS tricks).
-    if (request.headers.host !== new URL(redirectUri).host) return reply(response, 403);
-    if (pathname !== path) return reply(response, 404);
-    if (settled) return reply(response, 410);
+    if (request.headers.host !== new URL(redirectUri).host) return reply(response, 403)
+    if (pathname !== path) return reply(response, 404)
+    if (settled) return reply(response, 410)
 
     if (request.method === 'GET') {
-      response.writeHead(200, PAGE_HEADERS);
-      return response.end(PAGE);
+      response.writeHead(200, PAGE_HEADERS)
+      return response.end(PAGE)
     }
-    if (request.method !== 'POST') return reply(response, 405);
+    if (request.method !== 'POST') return reply(response, 405)
 
-    let body = '';
-    let tooLarge = false;
-    request.setEncoding('utf8');
+    let body = ''
+    let tooLarge = false
+    request.setEncoding('utf8')
     request.on('data', (chunk) => {
-      body += chunk;
+      body += chunk
       if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
-        tooLarge = true;
-        request.destroy();
+        tooLarge = true
+        request.destroy()
       }
-    });
+    })
     request.on('end', () => {
-      if (tooLarge) return;
-      if (!isOurAddress(body)) return reply(response, 400);
-      reply(response, 204);
-      finish(() => resolveCallback(body));
-    });
-    request.on('close', () => { if (tooLarge && !response.headersSent) reply(response, 413); });
-  });
+      if (tooLarge) return
+      if (!isOurAddress(body)) return reply(response, 400)
+      reply(response, 204)
+      finish(() => resolveCallback(body))
+    })
+    request.on('close', () => { if (tooLarge && !response.headersSent) reply(response, 413) })
+  })
 
-  function isOurAddress(text) {
+  function isOurAddress (text) {
     try {
-      const url = new URL(text);
-      return url.origin + url.pathname === redirectUri;
+      const url = new URL(text)
+      return url.origin + url.pathname === redirectUri
     } catch {
-      return false;
+      return false
     }
   }
 
-  let timer;
-  const onAbort = () => finish(() => rejectCallback(cancelledError()));
+  const onAbort = () => finish(() => rejectCallback(cancelledError()))
 
-  function finish(settle) {
-    if (settled) return;
-    settled = true;
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
-    settle();
-    server.close();
-    server.closeAllConnections?.();
+  function finish (settle) {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+    settle()
+    server.close()
+    server.closeAllConnections?.()
   }
 
   await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, HOST, () => { server.off('error', reject); resolve(); });
-  });
-  redirectUri = `http://${HOST}:${server.address().port}${path}`;
+    server.once('error', reject)
+    server.listen(port, HOST, () => { server.off('error', reject); resolve() })
+  })
+  const redirectUri = `http://${HOST}:${server.address().port}${path}`
 
-  timer = setTimeout(() => finish(() => rejectCallback(new IdentityIssuanceError(
-    `No identity callback arrived within ${timeoutMs} ms.`, { reason: 'timeout' }))), timeoutMs);
-  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => finish(() => rejectCallback(new IdentityIssuanceError(
+    `No identity callback arrived within ${timeoutMs} ms.`, { concordiumReason: 'timeout' }))), timeoutMs)
+  signal?.addEventListener('abort', onAbort, { once: true })
 
   return {
     redirectUri,
     callback,
-    close: () => finish(() => rejectCallback(cancelledError())),
-  };
+    close: () => finish(() => rejectCallback(cancelledError()))
+  }
 }
 
-function reply(response, status) {
-  response.writeHead(status, { 'cache-control': 'no-store' });
-  response.end();
+function reply (response, status) {
+  response.writeHead(status, { 'cache-control': 'no-store' })
+  response.end()
 }

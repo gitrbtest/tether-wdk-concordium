@@ -40,7 +40,7 @@ test("the server-keeps-identities sample: one record per user, usable only with 
   } catch (e) {
     assert.fail(`the sample should succeed; it printed:\n${e.stdout ?? ''}${e.stderr ?? ''}`);
   }
-  assert.match(output, /provider 0, identity 334563111, valid until 202709/, 'step 1: the identity arrives');
+  assert.match(output, /provider 0, identity 334563111, valid until 2027-09/, 'step 1: the identity arrives');
   assert.match(output, /alice\s+\d+ characters/, "step 2: kept in Alice's record");
   assert.match(output, /name or birth date in it\? yes: it is NOT encrypted/, 'step 2: her details are readable: it is not encrypted');
   assert.match(output, /3\. [^\n]*\n\s+✔ provider 0, identity 334563111: ready to use/, 'step 3: taken back with her seed phrase');

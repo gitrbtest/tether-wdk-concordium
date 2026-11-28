@@ -1,7 +1,7 @@
 /**
- * The two helpers ConcordiumIdentity uses: pollIdentityProvider (patient polling of the code_uri) and
+ * The two helpers IdentityManagerConcordium uses: pollIdentityProvider (patient polling of the code_uri) and
  * issuanceLink (the verification link). Tested on their own here; the identity tests cover them through
- * waitForIdentity and createIdentityRequest. No external services.
+ * completeVerification and startVerification. No external services.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,11 +45,11 @@ test('brief failures are retried; three in a row are reported', async () => {
 test('an unexpected status, a timeout and a cancel are reported clearly', async () => {
   await assert.rejects(() => poll(scripted([{ status: 'processing' }]).fetch), /unexpected status: "processing"/);
   await assert.rejects(() => poll(scripted([{ status: 'pending' }]).fetch, { timeoutMs: 20, intervalMs: 5 }),
-    (e) => e instanceof IdentityIssuanceError && e.reason === 'timeout');
+    (e) => e instanceof IdentityIssuanceError && e.concordiumReason === 'timeout');
   const controller = new AbortController();
   const waiting = poll(scripted([{ status: 'pending' }]).fetch, { intervalMs: 50, signal: controller.signal });
   setTimeout(() => controller.abort(), 10);
-  await assert.rejects(() => waiting, (e) => e instanceof IdentityIssuanceError && e.reason === 'cancelled');
+  await assert.rejects(() => waiting, (e) => e instanceof IdentityIssuanceError && e.concordiumReason === 'cancelled');
 });
 
 test('the cancel signal is passed on to every request', async () => {

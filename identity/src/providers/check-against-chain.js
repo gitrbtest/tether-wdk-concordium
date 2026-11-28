@@ -18,36 +18,36 @@
 
 /**
  * Compare each provider in the list with the chain's record.
- * @param {object[]} entries  the provider list (as checked by readProviderList)
- * @param {{ identityProviders: object[], anonymityRevokers: object[] }} chain  the chain's record (from the node)
+ * @param {object[]} entries - the provider list (as checked by readProviderList)
+ * @param {{ identityProviders: object[], anonymityRevokers: object[] }} chain - the chain's record (from the node)
  * @returns {Map<number, string | null>}  provider number → null if it matches, or why it does not
  */
-export function compareWithChain(entries, { identityProviders, anonymityRevokers }) {
-  const providers = new Map(identityProviders.map((ip) => [ip.ipIdentity, ip]));
-  const revokers = new Map(anonymityRevokers.map((ar) => [ar.arIdentity, ar]));
-  const verdicts = new Map();
+export function compareWithChain (entries, { identityProviders, anonymityRevokers }) {
+  const providers = new Map(identityProviders.map((ip) => [ip.ipIdentity, ip]))
+  const revokers = new Map(anonymityRevokers.map((ar) => [ar.arIdentity, ar]))
+  const verdicts = new Map()
   for (const { ipInfo, arsInfos } of entries) {
-    const index = ipInfo.ipIdentity;
-    const onChain = providers.get(index);
-    let problem = null;
+    const index = ipInfo.ipIdentity
+    const onChain = providers.get(index)
+    let problem = null
     if (!onChain) {
-      problem = `identity provider ${index} is not registered on the chain`;
+      problem = `identity provider ${index} is not registered on the chain`
     } else if (onChain.ipVerifyKey !== ipInfo.ipVerifyKey || onChain.ipCdiVerifyKey !== ipInfo.ipCdiVerifyKey) {
-      problem = `identity provider ${index}'s keys in the list differ from the chain's record`;
+      problem = `identity provider ${index}'s keys in the list differ from the chain's record`
     } else {
       for (const ar of Object.values(arsInfos)) {
-        const arOnChain = revokers.get(ar.arIdentity);
+        const arOnChain = revokers.get(ar.arIdentity)
         if (!arOnChain) {
-          problem = `anonymity revoker ${ar.arIdentity} (of identity provider ${index}) is not registered on the chain`;
-          break;
+          problem = `anonymity revoker ${ar.arIdentity} (of identity provider ${index}) is not registered on the chain`
+          break
         }
         if (arOnChain.arPublicKey !== ar.arPublicKey) {
-          problem = `anonymity revoker ${ar.arIdentity}'s key (of identity provider ${index}) differs from the chain's record`;
-          break;
+          problem = `anonymity revoker ${ar.arIdentity}'s key (of identity provider ${index}) differs from the chain's record`
+          break
         }
       }
     }
-    verdicts.set(index, problem);
+    verdicts.set(index, problem)
   }
-  return verdicts;
+  return verdicts
 }
