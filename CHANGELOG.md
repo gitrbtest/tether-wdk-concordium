@@ -7,10 +7,13 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 ### Added
 
 - Package changelog, included in the npm distribution.
+- A Bare entry (`bare.js`, the `bare` export), as Tether's modules have, and its reproducer (`npm run test:bare`). It does not run on Bare yet: Concordium's SDK does not load there (see the README's "Bare" section).
+- `SECURITY.md` (how to report a vulnerability privately), `.env.example` (every variable the tests read) and `.editorconfig`, as Tether's module template has.
 - `WalletAccountReadOnlyConcordium`: a Concordium account that can only read (address, CCD and token balances, fee quotes, transaction receipts, CIS-2 metadata, signature checks) and holds no keys, as Tether's chain modules have (`WalletAccountReadOnlyEvm`). `WalletAccountConcordium` now extends it. Get one from a full account, or for any address: `new WalletAccountReadOnlyConcordium(address, CONCORDIUM_TESTNET_CONFIG)`.
 
 ### Fixed
 
+- `@tetherto/wdk-wallet` is a version range (`^1.0.0-beta.26`) instead of the exact 1.0.0-beta.23: with WDK Core (which asks for `^1.0.0-beta.15`), an app had two copies of the base package, and its errors failed `instanceof` across them.
 - `toReadOnlyAccount()` returns a read-only account for the same address (sharing the account's node connection); previously it returned the full account itself, which could still sign and send.
 - `dispose()` now zeroes and drops the seed; previously it remained readable through `manager.seed`. Requesting an account afterwards throws `DisposalError`.
 - Reading `account.keyPair` after disposal no longer throws; it returns the public key with `privateKey: null`.

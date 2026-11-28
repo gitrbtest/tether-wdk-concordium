@@ -18,7 +18,7 @@ Derive account keys, read balances, sign messages, transfer CCD and tokens, and 
 
 ## Requirements
 
-- **Node.js 18+**, using ES modules. Bare/mobile is not supported.
+- **Node.js 18+**, using ES modules. Not on Bare yet: see [Bare](#bare).
 - Access to a Concordium gRPC node endpoint.
 - An existing on-chain account to retrieve an account by path, read balances, or transfer funds.
   Deriving keys does not create an account; see [Account creation](#account-creation).
@@ -291,7 +291,8 @@ See [`types/index.d.ts`](types/index.d.ts) for request, result, and option types
 | `getFeeRates()` | Unsupported; use the transaction-specific quote methods. |
 | Named signers | Unsupported; use seed-based accounts. |
 | `getTransaction()` / `waitForTransaction()` | Unsupported; use `getTransactionReceipt()`. |
-| `toReadOnlyAccount()` | Returns the same account instance, **not** a signing-isolated view. |
+| `toReadOnlyAccount()` | Returns a `WalletAccountReadOnlyConcordium` for the same address: it reads (balances, quotes, receipts, metadata, signature checks) but holds no keys, so it cannot sign or send. |
+| `new WalletAccountReadOnlyConcordium(address, config)` | A read-only account for any address, with a configuration such as `CONCORDIUM_TESTNET_CONFIG`. |
 
 `getAccountByPath()` throws `AccountNotCreatedError` when the credential is not
 on-chain. Address-based balance reads also use this error for a missing account,
@@ -304,7 +305,9 @@ still incur a fee.
 
 - Keep seeds and private keys out of source control, logs, errors, and telemetry.
 - Never send real funds to the public test mnemonic used in repository fixtures.
-- Do not expose `keyPair` or a `toReadOnlyAccount()` result to untrusted code.
+- Do not expose `keyPair` to untrusted code. Give code that only needs to read a `toReadOnlyAccount()` result: it holds
+  no keys.
+- Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 - Call `dispose()` when finished. Disposal releases key references; it is not a
   guarantee that every JavaScript or WebAssembly memory copy has been erased.
 - Review recipients, token identifiers, amounts, and the selected network before signing.
@@ -337,7 +340,8 @@ npx tsc --noEmit types/index.d.ts
 Unit tests use local derivation and mocked services. CI runs them on pull
 requests and pushes to `main`, including a run without external networking.
 
-Live integration tests require environment-supplied testnet credentials:
+Live integration tests require environment-supplied testnet credentials (every variable is listed in
+[`.env.example`](.env.example)):
 
 | Variable | Purpose |
 | --- | --- |
@@ -359,6 +363,19 @@ WRITE=1 npm run test:integration   # Also submits transactions and spends testne
 Write tests cover transfers, sponsored submission, and rejection handling, with
 fee comparisons for PLT and CIS-2 transfers. They require a funded account holding
 the configured tokens. Live integration tests are not run in CI.
+
+## Bare
+
+WDK applications can run wallet operations on [Bare](https://github.com/holepunchto/bare), so the package has a Bare
+entry (`bare.js`, the `bare` export), as Tether's modules do. It does not run there yet:
+
+- **Concordium's SDK does not load on Bare** (`@concordium/web-sdk` 12.0.2). It imports `RpcError` by name from
+  `@protobuf-ts/runtime-rpc`, which ships only CommonJS, and Bare gives no named exports from CommonJS. This fails
+  before any of this package's code runs.
+- **Then the node connection.** The package opens its own connection with the SDK's Node.js client, which needs
+  http2; Bare has none. On Bare it would need the SDK's gRPC-web client (`ConcordiumGRPCWebClient`, over fetch).
+
+The reproducer is `npm run test:bare` (`test/bare/bare-runtime.test.mjs`); it stops at step 1.
 
 ## Changelog
 
