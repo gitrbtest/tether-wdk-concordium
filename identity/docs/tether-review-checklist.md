@@ -1,0 +1,138 @@
+# Tether's pre-review checklist, for this module
+
+Tether's [Contribute a Module to WDK](https://docs.wdk.tether.io/tools/create-wdk-module/) asks contributors to "copy
+this list into your review request and tick only what you actually ran". This is that list for
+`@concordium/wdk-identity-concordium`, run on 27–28 Nov 2026, with the evidence for each item. The rule numbers (M1–M25)
+are those of Tether's `wdk-review-module` skill ([tetherto/wdk-agent-skills](https://github.com/tetherto/wdk-agent-skills),
+commit 2ade671).
+
+**One condition first.** The module is built for WDK's identity interface (`IdentityManager`, `IdentityProtocol`,
+`registerIdentity`, `registerIdentityProtocol`), which is a proposal to Tether, not yet in Tether's published packages:
+[wdk fork](https://github.com/gitrbtest/wdk/tree/feature/identity),
+[wdk-wallet fork](https://github.com/gitrbtest/wdk-wallet/tree/feature/identity). Tether's module types today are
+wallet, swap, bridge, lending, fiat, swidge and SDA, so the module can be reviewed only once Tether accepts an identity
+type. Everything below was checked against the proposal's forks.
+
+## Package
+
+- [x] **The name is free on npm.** `npm view @concordium/wdk-identity-concordium` returns 404. The name follows the
+  pattern of Tether's types (`wdk-<type>-<chain>`), as `wdk-wallet-<chain>`; there is no CLI pattern for identity yet.
+- [x] **`npm run lint` passes** (`standard`, as Tether's modules), and the declarations in `types/` match the code:
+  hand-edited, not generated (Tether's TD1), type-checked by `test/unit/1-setup/types.test.mjs` (a TypeScript WDK app
+  registers the module and catches its errors by both reasons).
+- [x] **Every direct dependency is used**, and nothing needed at runtime is in `devDependencies`:
+  `@concordium/web-sdk`, `@concordium/rust-bindings`, `@noble/hashes`, `@tetherto/wdk-wallet` (src), `bare-node-runtime`
+  (bare.js).
+- [x] **The `npm pack` output installs in a new project with `@tetherto/wdk`, and `npm ls @tetherto/wdk-wallet` shows
+  one version:** `@tetherto/wdk-wallet@1.0.0-beta.26 (gitrbtest/wdk-wallet#4f1b611)`, `deduped` under `@tetherto/wdk`
+  (the proposal's fork). In that install, `registerIdentityProtocol` (which checks `instanceof`) accepts the module's
+  class.
+- [ ] **A version range for `@tetherto/wdk-wallet` (M2): not yet.** The dependency is the proposal's fork
+  (`github:gitrbtest/wdk-wallet#feature/identity`). Tested on 28 Nov with `^1.0.0-beta.26` instead: with the forked
+  `@tetherto/wdk` installed, or with npm `overrides` pointing at the fork, npm shares one copy of the fork and the
+  module loads; installed on its own, npm takes Tether's published 1.0.0-beta.26, which has no `/identity` entry, and
+  the module fails to load. So a range works out of the box only once Tether publishes the identity interface.
+  **With Concordium's wallet module, an app has two copies:** `@concordium/wdk-wallet-concordium` 0.1.0 pins
+  `@tetherto/wdk-wallet` at exactly 1.0.0-beta.23, while WDK Core and this module use 1.0.0-beta.26 (the same happens
+  with Tether's published Core, which asks for `^1.0.0-beta.15`). It works, as Core does not check wallets with
+  `instanceof`, but the wallet module's error classes are then not the app's (`instanceof` on them fails). The fix is
+  in the wallet module: the version range Tether's generator writes.
+
+## Behavior
+
+- [x] **`npm test` passes**: 303 tests, none `todo`. Every public method has tests; every method's `DisposalError` is
+  tested (one test calls all 14 after `dispose()`); the errors each method documents are tested (identity, account,
+  recovery, proof and storage errors, by WDK's `reason` and Concordium's `concordiumReason`).
+- [x] **The main flow runs end to end through Core and a real WDK wallet package, live** (testnet; Concordium's chain
+  cannot run on a fork): `npm run example:wdk-identity`, through `@tetherto/wdk` with `registerWallet`
+  (`@concordium/wdk-wallet-concordium`) and `registerIdentity` / `registerIdentityProtocol`, 28 Nov 2026, on the final
+  code: identity issued by Concordium's test provider; account `0/9/0` created,
+  `3JFBFuof1CNcddp5x6uJnemQHEBb7oFZcTEriFDGTvW2bge9z3`; read through WDK's `getAccountByPath`; the shop's question
+  anchored, transaction `678d7d596c227b5cfe557a67e8b7fe9ae5bcb1cc4aa18375092a67cc9057242e`; proved from the account with
+  `account.getIdentityProtocol('concordium-id').prove(question)`; accepted by the shop's check.
+- [x] **Live tests: reads on each network, and a complete write per flow kind on testnet.** Reads:
+  `npm run test:integration` (14 pass, 4 need `WRITE=1`), including both networks' provider lists checked against
+  their chains. Writes on testnet, 27 Nov 2026: an account created (`create-account`, transaction
+  `0d1819b77c1f19b95fa45e1fb291f9d28b3333d2da89af97db7d19242ed66170`); a proof from the identity itself (`age-check`,
+  anchor `3a9e1138ff7307ec4741f5bd15824fe0e940de26961e0827d9b3f4024bdf1c97`, the copy of the answer refused); a proof
+  from an account (above); accounts created and used with the wallet module, including a sponsored transfer
+  (`wdk-end-to-end`, transaction `2da89db8f88da3d356f99a75ded52dc2bb550ccee7e147c269cb2415590d41ed`). Mainnet: reads
+  only; known gap in the README.
+- [ ] **The same flow from the packed Bare entry: fails (M19), no waiver.** `npm run test:bare` (Bare 1.39) stops at
+  step 1, loading the module, inside Concordium's SDK: `@concordium/web-sdk` 12.0.2 imports `RpcError` by name from
+  `@protobuf-ts/runtime-rpc`, which ships only CommonJS, and Bare gives no named exports from CommonJS. Failing
+  dependency, reproducer and affected operations (all) are in the README's "Bare" section, as Tether asks. The Bare
+  entry itself is there (M1: `exports["."].bare` → `bare.js`, which loads `bare-node-runtime`).
+- [x] **Disposal**: `dispose()` erases the seed and every identity held (`test/unit/1-setup/dispose.test.mjs`), and
+  `wdk.dispose()` disposes the manager (`test/unit/9-wdk/wdk-identity.test.mjs`).
+- [ ] **`wdk-review-tests` has run, findings fixed or listed (below); `wdk-review-jsdocs` and `wdk-review-dts` ran on
+  27 Nov and must run again** on the current code (below).
+
+## Documentation
+
+- [x] **README**: install steps, a runnable example, configuration, supported networks and operations, errors with
+  caller actions, fees, known limitations, supported WDK versions, support contacts.
+- [x] **`CHANGELOG.md`** records the changes, with what changes for callers (the module is not released yet, so no
+  version has migration steps).
+- [x] **`SECURITY.md`** says how to report a vulnerability privately (GitHub's private vulnerability reporting for the
+  repository; it must be switched on in the repository's settings).
+- [x] **Bundler, Bare, credential and real-funds caveats sit next to the run commands** (README "Development", and
+  each example's first lines).
+- [x] **No real credentials, and `.env.example` lists every variable that tests and examples read** (19 variables).
+- [x] **Examples use neutral placeholders**: testnet only, a public demonstration seed phrase, Concordium's test
+  identity provider with made-up details, and testnet tokens.
+
+## The rules the types can't express
+
+| Rule | Result | Evidence |
+|---|---|---|
+| M1 Run on Bare | entry present; does not load (above) | `bare.js`, `exports["."].bare`; `npm run test:bare` |
+| M2 One copy of `@tetherto/wdk-wallet` | one copy (packed install); no range yet (above) | `npm ls` |
+| M3 Keep failures distinct | pass | Every error a caller can see is a WDK error: `ValueError` (input, configuration), `DisposalError`, `IdentityError` and the module's errors that extend it (identity, account, recovery, proof, storage), each with `@throws`. A node that cannot be asked is `IdentityError` `CHAIN_ERROR` (reading the network's parameters or the chain's record of providers), or the step's own error with `concordiumReason` `node` (accounts, recovery, proofs). The only plain `Error`s left are thrown and caught inside the module. Every place that catches an error or returns an empty result (59 in `src/`, checked one by one on 28 Nov) either passes the failure on or gives a real answer: `false` / `absent` only for the node's "not found", recovery's `null` only for the provider's HTTP 404, the proofs' `[]` for "no account can answer", and the website side's explicit refusals (a technical fault there is a refusal: it fails closed). **One deliberate exception:** on a phone, where the plug-in says it cannot check proofs, the provider's signature on an incoming identity is not checked, and the check reports it genuine. Concordium's own phone wallets do not check it either; a forged or changed identity is still refused, by the chain when an account is created from it and by websites when they check a proof. The README says so ("One step has no native version"). |
+| M4 Never lose a transaction | pass | Two places send a transaction: `createAccount` (the credential) and `requestFor` (the website's anchor). In both, the transaction's hash is known before it is sent, and every error from then on carries it (`AccountCreationError.transactionHash`, `ProofError.transactionHash`). A refusal by the node (`rejected`, `anchor-failed`: nothing sent) is distinct from `outcome-unknown` (sent, or a send that failed without saying whether it arrived, then not seen final: look it up before sending again) and, for accounts, `timeout` and `cancelled`; `node` now means only that nothing was sent. An anchor rejected on chain (its fee paid) names its hash. On testnet, a real anchor sent through `requestFor` whose wait was made to fail gave `outcome-unknown` with the hash the node returned (`5b157f5ea0e103a12f4474b206fe68ad195bf020a497827d96ca0b97c99d33ae`), which the chain shows finalized; `createAccount` waits for its account by the hash it works out before sending, so each live account creation checks that hash. |
+| M5 Add, don't redefine | pass | Every `IdentityManager` / `IdentityProtocol` method keeps its meaning and return shape; results add Concordium fields (`kind`, `maxAccounts`, `created`, `transactionHash`). The base class's `@throws` for `getProviders` and `recover` was aligned with `IdentityError` in the proposal's fork. The Concordium-only methods add what the proposed interface does not have (one identity by number, a recovery that reports problems, account searches); none duplicates a WDK method, and all take the identity first, as WDK's do. |
+| M6 Export what callers need | pass | `index.js` and `types/`: the classes, the errors, WDK's `IdentityError` / `IdentityErrorReason` and parent types re-exported. |
+| M7 Secrets and logs to the host | pass | No `console` in `src`, `index.js`, `bare.js`; the README says what the module contacts (the identity providers and the wallet's own node). |
+
+## Companion skills (M21)
+
+- **wdk-review-dts**: no violations found (hand-edited declarations; errors and public types exported; no internal
+  types; interfaces and abstract classes are WDK's).
+- **wdk-review-jsdocs**: fixed across `src/`: R3 (86), R4 (14), R12 (8), R21 (4); the public classes
+  (`IdentityManagerConcordium`, `IdentityProtocolConcordium`, the errors) rewritten to R1, R6, R8, R11, R13, R17, R22,
+  R28, R32. Listed, in internal files only: R13 (inline object types, about 30), R22 (inline return objects, about
+  14), R17 (one generic `@throws {Error}`, for a failure inside Concordium's SDK).
+- **wdk-review-tests**: run on every test file, applied by hand (the tests use Node's test runner, not Jest; the rules
+  apply either way). The unit tests of the package's API assert exact values (R1): the exact export lists, the keys a
+  seed gives (through the identity request, not the private key derivation), the providers' addresses and lists, the
+  recorded data, the identity request's fields, the credential's bytes (as Concordium's SDK serializes them) and its
+  hash (worked out in the test from the bytes sent), the accounts' addresses and credential ids, the website's
+  reasons, the identities' dates, the errors' classes and messages. Values that depend on the day are built with the
+  SDK's own helper (`getPastDate(18, 1)` for the age bound and its wording). Assertions repeated by another test were
+  removed (R3). No `typeof` check is left. What the rules ask that is not done, and why:
+  - **Values random by design** cannot be constants: the question nonces, the proofs in identity requests and account
+    credentials (so a credential's transaction hash, checked against the SDK's own instead), the callback listener's
+    port and path, and a fresh identity number in the demo. These are checked by format, or as different from one
+    run to the next.
+  - **Text checked by pattern**: the demo page's text and what the samples print. The page or the printout is what is
+    checked, and it holds changing parts (times, links, live values); the tests look for the lines that matter.
+    Error messages are matched by pattern where they are long (R5 allows it).
+  - **Live testnet values** in the integration tests (balances, an account created, a provider's answer) are not
+    fixed: a test checks what the chain or the provider answered.
+  - **Private members (R4)**: none is set by a test: the fake node, providers and HTTP come in through the public
+    configuration (`node`, `fetch`, `cryptography`), as a wallet passes its own. One test reads the held identities
+    directly, to show `dispose()` zeroes their bytes, which no public method can show.
+  - **A few expected values come from the code's own output**, checked by eye against the fixtures and the standard
+    names (the credential and claim types, the provider names, the unknown-provider message, the recovered identities'
+    dates): they pin the behaviour, but are not derived independently.
+  - **Test data and layout**: the recorded test identity was issued to the public all-"abandon" phrase, so that phrase
+    stays (a realistic phrase would need a new identity issued and recorded); live tests run on testnet, not a fork
+    (Concordium's chain cannot run on one); the tests are in `test/`, not `tests/`.
+- **To run again** before review: `wdk-review-jsdocs` and `wdk-review-dts` ran on 27 Nov; the code has changed since
+  (`getProviders` with `kind`, `IdentityProviders` made internal, the order of steps in `dispose`).
+
+## Not part of this list
+
+- Tether's template also generates a copyright header on each file and CI workflows; the repository's own CI
+  (`.github/workflows`) runs the tests. Copyright headers are left to Concordium.
+- Approval applies to one commit; this list is for the branch it was run on.
