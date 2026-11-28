@@ -1,0 +1,84 @@
+# Tether's pre-review checklist, for this module
+
+Tether's [Contribute a Module to WDK](https://docs.wdk.tether.io/tools/create-wdk-module/) asks contributors to "copy
+this list into your review request and tick only what you actually ran". This is that list for
+`@concordium/wdk-wallet-concordium`, run on 28 Nov 2026 on this branch (`wallet-module-tether-checklist`, the
+published 0.1.0 plus the changes listed in `CHANGELOG.md` under Unreleased), with the evidence for each item. The rule
+numbers (M1–M7) are those of Tether's `wdk-review-module` skill
+([tetherto/wdk-agent-skills](https://github.com/tetherto/wdk-agent-skills)).
+
+## Package
+
+- [x] **The name follows Tether's pattern and is this package's own on npm:** `@concordium/wdk-wallet-concordium`
+  (`wdk-wallet-<chain>` under the publisher's scope), published as 0.1.0.
+- [x] **`npm run lint` passes** (`standard`, as Tether's modules use; `bare.js` is left out because standard's parser
+  does not read its import attributes), and **the declarations in `types/` match the code**: hand-written, and
+  `npx tsc --noEmit types/index.d.ts` passes; a TypeScript app using the read-only account type-checks.
+- [ ] **Every direct dependency is used: one is not.** `@concordium/web-sdk`, `@tetherto/wdk-wallet` (src) and
+  `bare-node-runtime` (bare.js) are used. `@grpc/grpc-js` (1.14.0) is not imported by the module: Concordium's SDK
+  already depends on it (`^1.14.0`), so the direct dependency only pins its version. Kept here; whether to remove it
+  is the maintainers' decision. Nothing needed at runtime is in `devDependencies`.
+- [x] **The `npm pack` output installs in a new project with `@tetherto/wdk`, and `npm ls @tetherto/wdk-wallet` shows
+  one version:** with Tether's published `@tetherto/wdk` 1.0.0-beta.23, `@tetherto/wdk-wallet@1.0.0-beta.26`, `deduped`.
+  (With the exact 1.0.0-beta.23 pin of 0.1.0 there were two copies, and the module's errors failed `instanceof`
+  against the app's; on this branch they pass.)
+
+## Behavior
+
+- [ ] **`npm test` passes (62 tests, none `todo`), but not every method has a test.** No test calls `listTokens`,
+  `sign`, `verify`, `signTransaction` or `getTransactionReceipt` (the examples `example-verify.mjs` and
+  `example-send.mjs` use some of them). Of the errors it throws, `AccountNotCreatedError`, the
+  `NotImplementedError`s, `DisposalError` and `ValueError` have unit tests; `TransactionRejectedError` is tested only
+  by a live test that needs `WRITE=1` (not run here); the 21 plain `Error`s are not tested one by one.
+- [x] **The main flow runs end to end through Core, live** (testnet; Concordium's chain cannot run on a fork): the
+  packed module registered with Tether's published `@tetherto/wdk` 1.0.0-beta.23 (`registerWallet`), the test account
+  got with `getAccountByPath`, its address, CCD, PLT and CIS-2 balances, CCD and PLT fee quotes, its read-only account
+  (same address and balance, no keys), a read-only account made on its own, and `wdk.dispose()`. Reads and quotes
+  only: see the next item for writes.
+- [ ] **Live tests: reads on testnet, done; a complete write per flow kind: not run on this branch.**
+  `npm run test:integration`: 10 pass, 5 need `WRITE=1` (CCD transfer, PLT and CIS-2 transfers, sponsored submission,
+  a rejected transfer), which spend testnet funds. Mainnet: not tested (no mainnet account).
+- [ ] **The same flow from the packed Bare entry: fails, no waiver.** `npm run test:bare` stops at step 1, loading the
+  module, inside Concordium's SDK: `@concordium/web-sdk` 12.0.2 imports `RpcError` by name from
+  `@protobuf-ts/runtime-rpc`, which ships only CommonJS, and Bare gives no named exports from CommonJS. After that, the
+  module's own node connection (the SDK's Node.js client, which needs http2) would need the SDK's gRPC-web client.
+  The README's "Bare" section has the reproducer and the affected operations (all).
+- [x] **Disposal is tested through both the manager and the account** (`test/unit/dispose.test.mjs`: the seed is
+  zeroed and dropped; an account keeps its public key and loses its private key; accounts cannot be got after
+  disposal). A read-only account holds no keys.
+- [ ] **`wdk-review-jsdocs`, `wdk-review-dts` and `wdk-review-tests`: not run** on this module.
+
+## Documentation
+
+- [ ] **README: most sections, not all.** It has install steps, runnable examples, configuration, the supported
+  networks (mainnet and testnet presets) and operations, errors with what to do (`AccountNotCreatedError`,
+  `TransactionRejectedError`), fees (microCCD, quotes), limitations, Bare, security and support. Missing: a "supported
+  WDK versions" section, and **fee caps**: the configuration accepts Tether's `transactionMaxFee` and `transferMaxFee`
+  (its type extends `WalletConfig`), but the module does not apply them, and the README does not say so.
+- [x] **`CHANGELOG.md`** records the changes (0.1.0, and Unreleased).
+- [x] **`SECURITY.md`** says how to report a vulnerability privately (GitHub's private vulnerability reporting; it must
+  be switched on in the repository's settings).
+- [x] **Bare, credential and real-funds caveats sit next to the run commands** (README "Development and testing":
+  testnet credentials from the environment, `WRITE=1` spends testnet funds; "Bare").
+- [x] **No real credentials, and `.env.example` lists every variable the tests read** (8, without values).
+- [x] **Examples use neutral placeholders:** testnet only, the public demonstration phrase, testnet tokens.
+
+## The rules the types can't express
+
+| Rule | Result | Evidence |
+|---|---|---|
+| M1 Run on Bare | entry present; does not load | `bare.js`, `exports["."].bare`; `npm run test:bare` |
+| M2 One copy of `@tetherto/wdk-wallet` | pass | `^1.0.0-beta.26`; `npm ls` with `@tetherto/wdk` shows one copy |
+| M3 Keep failures distinct | not met | 21 places throw a plain `Error`; `AccountNotCreatedError` and `TransactionRejectedError` extend `Error`, not `WdkError`. Tether's rule: reuse WDK's errors first, extend `WdkError` for your own, mark each with `@throws` |
+| M4 Never lose a transaction | partly | A rejected outcome is `TransactionRejectedError`, with the hash and the reject reason; a success returns the hash. But if waiting for finalization fails (the node cannot be asked, or a timeout), the SDK's error comes through without the hash, although the transaction was already sent: the caller cannot follow it up. Tether's rule: keep a failed submission distinct from an unknown outcome, with the transaction's identifier |
+| M5 Add, don't redefine | pass (on this branch) | `toReadOnlyAccount()` now returns a read-only account (0.1.0 returned the full account, which can sign). `getAccount(index)` and `getFeeRates()` throw `NotImplementedError` (Concordium's paths need three numbers; fees are quoted per transaction), as the README says |
+| M6 Export what callers need | pass | `index.js` and `types/`: the manager, both account classes, the presets and the errors |
+| M7 Secrets and logs to the host | pass, one note | No console output (the only `console` is in a usage example in `index.js`'s comment). The module contacts the configured node, and `getCis2Metadata` fetches the metadata URL a token's contract publishes (any host); the README mentions the "off-chain metadata document" but could say plainly that this contacts that host |
+
+## Not done on this branch (left to the maintainers)
+
+- Kebab-case file names (Tether's template uses `wallet-manager-<chain>.js`): a rename touches every import and is the
+  change most likely to collide with other work, so it is left for the maintainers to decide.
+- The open items above: tests for the five untested methods, WDK errors (M3), keeping the hash when the wait for
+  finalization fails (M4), the README's supported WDK versions, fee caps and the metadata fetch, the review skills,
+  the writes per flow kind, and Bare (Concordium's SDK).
