@@ -33,7 +33,9 @@
     "test": "node --test test/unit/*.test.mjs",
     "test:integration": "node --test test/integration/*.test.mjs",
     "test:all": "node --test test/unit/*.test.mjs test/integration/*.test.mjs",
-    "test:bare": "node node_modules/bare-runtime/bin/bare test/bare/bare-runtime.test.mjs"
+    "test:bare": "node node_modules/bare-runtime/bin/bare test/bare/bare-runtime.test.mjs",
+    "lint": "standard",
+    "lint:fix": "standard --fix"
   },
   "repository": {
     "type": "git",
@@ -45,6 +47,7 @@
   },
   "devDependencies": {
     "bare": "^1.39.0",
+    "standard": "^17.1.2",
     "typescript": "5.9.3"
   },
   "keywords": [
@@ -69,5 +72,10 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
+  },
+  "standard": {
+    "ignore": [
+      "bare.js"
+    ]
   }
 }

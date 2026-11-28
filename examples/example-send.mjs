@@ -13,60 +13,59 @@
  *       npm run example:send
  */
 
-import WalletManagerConcordium, { AccountNotCreatedError, CONCORDIUM_TESTNET_CONFIG } from '../index.js';
+import WalletManagerConcordium, { AccountNotCreatedError, CONCORDIUM_TESTNET_CONFIG } from '../index.js'
 
 const TEST_SEED =
   'abandon abandon abandon abandon abandon abandon ' +
-  'abandon abandon abandon abandon abandon about';
-const WALLET_PROXY = 'https://wallet-proxy.testnet.concordium.com';
+  'abandon abandon abandon abandon abandon about'
+const WALLET_PROXY = 'https://wallet-proxy.testnet.concordium.com'
 
 const config = {
-  ...CONCORDIUM_TESTNET_CONFIG,
-};
+  ...CONCORDIUM_TESTNET_CONFIG
+}
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function ensureFunded(account, address) {
-  let bal = 0n;
-  try { bal = await account.getBalanceForAddress(address); }
-  catch (e) { if (!(e instanceof AccountNotCreatedError)) throw e; }
-  if (bal > 0n) { console.log('    already funded:', bal.toString(), 'microCCD'); return bal; }
+async function ensureFunded (account, address) {
+  let bal = 0n
+  try { bal = await account.getBalanceForAddress(address) } catch (e) { if (!(e instanceof AccountNotCreatedError)) throw e }
+  if (bal > 0n) { console.log('    already funded:', bal.toString(), 'microCCD'); return bal }
 
-  console.log('    balance is 0 — requesting a testnet faucet drop...');
-  const res = await fetch(`${WALLET_PROXY}/v0/testnetGTUDrop/${address}`, { method: 'PUT' });
-  console.log('    drop request status:', res.status);
+  console.log('    balance is 0 — requesting a testnet faucet drop...')
+  const res = await fetch(`${WALLET_PROXY}/v0/testnetGTUDrop/${address}`, { method: 'PUT' })
+  console.log('    drop request status:', res.status)
 
   for (let i = 0; i < 20; i++) {
-    await sleep(5000);
-    const b = await account.getBalanceForAddress(address);
-    process.stdout.write(`    waiting for funds... ${b.toString()} microCCD\r`);
-    if (b > 0n) { console.log('\n    funded:', b.toString(), 'microCCD'); return b; }
+    await sleep(5000)
+    const b = await account.getBalanceForAddress(address)
+    process.stdout.write(`    waiting for funds... ${b.toString()} microCCD\r`)
+    if (b > 0n) { console.log('\n    funded:', b.toString(), 'microCCD'); return b }
   }
-  throw new Error('Timed out waiting for the faucet drop to finalize.');
+  throw new Error('Timed out waiting for the faucet drop to finalize.')
 }
 
-async function main() {
-  const manager = new WalletManagerConcordium(TEST_SEED, config);
-  const account = await manager.getAccountByPath('0/899424164/0');
-  const address = await account.getAddress();
-  console.log('Account:', address);
+async function main () {
+  const manager = new WalletManagerConcordium(TEST_SEED, config)
+  const account = await manager.getAccountByPath('0/899424164/0')
+  const address = await account.getAddress()
+  console.log('Account:', address)
 
-  console.log('\n[1] Ensuring the account has CCD to spend...');
-  await ensureFunded(account, address);
+  console.log('\n[1] Ensuring the account has CCD to spend...')
+  await ensureFunded(account, address)
 
-  console.log('\n[2] Sending 1 CCD (1,000,000 microCCD) to itself...');
+  console.log('\n[2] Sending 1 CCD (1,000,000 microCCD) to itself...')
   try {
-    const result = await account.sendTransaction({ to: address, value: 1_000_000n });
-    console.log('    ✅ sent. tx hash:', result.hash);
-    console.log('       fee (microCCD):', result.fee.toString());
-    const bal = await account.getBalanceForAddress(address);
-    console.log('    balance after:', bal.toString(), 'microCCD (down by the fee)');
+    const result = await account.sendTransaction({ to: address, value: 1_000_000n })
+    console.log('    ✅ sent. tx hash:', result.hash)
+    console.log('       fee (microCCD):', result.fee.toString())
+    const bal = await account.getBalanceForAddress(address)
+    console.log('    balance after:', bal.toString(), 'microCCD (down by the fee)')
   } catch (e) {
-    console.log('    ⚠️  send failed:', e.message);
+    console.log('    ⚠️  send failed:', e.message)
   }
 
-  manager.dispose();
-  console.log('\nDone.');
+  manager.dispose()
+  console.log('\nDone.')
 }
 
-main().catch((e) => { console.error('Unexpected failure:', e); process.exit(1); });
+main().catch((e) => { console.error('Unexpected failure:', e); process.exit(1) })
