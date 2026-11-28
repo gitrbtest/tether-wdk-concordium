@@ -222,11 +222,13 @@ const quote = await account.quoteTransfer(transfer)
 const result = await account.transfer(transfer) // Submits a transaction.
 
 const { url, metadata } = await account.getCis2Metadata('cis2:1234:0:01')
-if (metadata) console.log(metadata.name, metadata.symbol, metadata.decimals)
+console.log(metadata.name, metadata.symbol, metadata.decimals)
 ```
 
-`getCis2Metadata` returns `metadata: null` if the off-chain metadata document
-cannot be retrieved. `manager.listTokens()` lists PLT identifiers from the node.
+If the metadata document cannot be used (its server cannot be reached, answers with an HTTP error such as 404 or
+429, or sends something that is not a JSON object), `getCis2Metadata` throws `Cis2MetadataError`, with `error.url`
+(the URL from the chain) and `error.status` (the HTTP status, when the server answered). `manager.listTokens()` lists
+PLT identifiers from the node.
 
 **`getCis2Metadata` contacts a server other than your node.** It reads the metadata URL that the token's contract
 publishes on chain, then fetches that URL. The token's issuer chooses it, so it can be any host, and that host sees
@@ -318,7 +320,7 @@ See [`types/index.d.ts`](types/index.d.ts) for request, result, and option types
 | API | Notes |
 | --- | --- |
 | `account.getBalanceForAddress(address)` | Reads any account's CCD balance without deriving its keys. |
-| `account.getTransactionReceipt(hash)` | Returns the native node status, or `null` when unavailable. |
+| `account.getTransactionReceipt(hash)` | Returns the native node status, or `null` when the node does not know the hash. If the node cannot be asked, the node's error is thrown (not `null`). |
 | `account.keyPair` | Exposes public and private key bytes; treat the private key as secret. |
 | `manager.dispose()` | Disposes tracked accounts and clears the manager's seed. |
 | `getAccount()` | Unsupported; use `getAccountByPath()` with all three identity coordinates. |
@@ -337,8 +339,8 @@ still incur a fee.
 
 The errors the module throws itself are WDK errors (`WdkError` and its subclasses from `@tetherto/wdk-wallet`): invalid
 input (configuration, identity numbers, account paths) is a `ValueError`; an account without a node connection, a
-`ProviderRequiredError`; a disposed manager or account, a `DisposalError`; `AccountNotCreatedError` and
-`TransactionRejectedError` extend `WdkError`. One exception: if a sent transaction's outcome cannot be read, a plain
+`ProviderRequiredError`; a disposed manager or account, a `DisposalError`; `AccountNotCreatedError`,
+`TransactionRejectedError` and `Cis2MetadataError` extend `WdkError`. One exception: if a sent transaction's outcome cannot be read, a plain
 `Error` is thrown, its message with the hash. Errors from the node or from Concordium's SDK come through as they are.
 
 ## Security

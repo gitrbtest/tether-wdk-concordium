@@ -16,11 +16,14 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 
 ### Changed
 
+- **`getCis2Metadata` throws `Cis2MetadataError`** (new, extends `WdkError`, with `url` and `status`) when the metadata document cannot be used: its server cannot be reached, answers with an HTTP error, or sends something that is not a JSON object. Previously it returned `metadata: null`, and did not check the HTTP status, so a server's JSON error page (e.g. a 404) was returned as the metadata. `metadata` is now always an object.
 - Errors are WDK errors: invalid input (configuration, identity numbers, account paths) throws `ValueError` (was `Error`); an account without a node connection, `ProviderRequiredError`; a PLT without decimals or a failing CIS-2 dry run, `WdkError`; `AccountNotCreatedError` and `TransactionRejectedError` extend `WdkError` (were `Error`). Messages are unchanged, and every one is still an `Error`.
 - Declarations (`types/index.d.ts`) now use the types the code returns: `TransactionRequest`, `TransactionResult`, `TransferOptions` and `FeeQuote` are the base package's types (the same shapes as before); `signTransaction` returns a `SignedTransaction` (Concordium's SDK's `Transaction.Finalized`, was `unknown`); `SponsoredTransactionJSON` is the SDK's `Transaction.JSON` (was `Record<string, unknown>`); `keyPair` is the base package's `KeyPair`; `getTransactionReceipt` returns the SDK's `BlockItemStatus | null`; `TransactionRejectedError.rejectReason` is the SDK's `RejectReason | null`; the read-only account's constructor declares its optional third parameter, a shared node connection.
 
 ### Fixed
 
+- `getTransactionReceipt` returns `null` only when the node does not know the hash; if the node cannot be asked, it throws the node's error. Previously it returned `null` for both, so "unknown" and "node down" looked the same.
+- A CIS-2 quote fails with the error when the transfer cannot be priced; previously it fell back to an execution-only estimate, less than the fee charged (only with an SDK that lacks the pricing helpers).
 - `@tetherto/wdk-wallet` is a version range (`^1.0.0-beta.26`) instead of the exact 1.0.0-beta.23: with WDK Core (which asks for `^1.0.0-beta.15`), an app had two copies of the base package, and its errors failed `instanceof` across them.
 - `toReadOnlyAccount()` returns a read-only account for the same address (sharing the account's node connection); previously it returned the full account itself, which could still sign and send.
 - `dispose()` now zeroes and drops the seed; previously it remained readable through `manager.seed`. Requesting an account afterwards throws `DisposalError`.

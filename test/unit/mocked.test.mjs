@@ -6,6 +6,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AccountNotCreatedError } from '../../src/WalletAccountConcordium.js'
+import { Cis2MetadataError } from '../../index.js'
+import { WdkError } from '@tetherto/wdk-wallet'
 import { makeManager, CONFIG, KNOWN_ADDRESS, fakeClient } from '../helpers.mjs'
 
 /** A real account (offline-derived) with its client dependency replaced by a fake. */
@@ -66,10 +68,101 @@ test('getCis2Metadata downloads and parses the metadata at the on-chain URL', as
   dispose()
 })
 
-test('getCis2Metadata returns metadata: null when the URL cannot be read', async () => {
+/** Checks that getCis2Metadata rejects with a Cis2MetadataError with this message, URL, HTTP status and cause. */
+async function assertMetadataError (account, { message, url, status, cause }) {
+  let thrown
+  try { await account.getCis2Metadata('cis2:12754:0:01') } catch (e) { thrown = e }
+  assert.equal(thrown?.constructor, Cis2MetadataError)
+  assert.equal(thrown.message, message)
+  assert.equal(thrown.url, url)
+  assert.equal(thrown.status, status)
+  assert.equal(thrown.cause, cause)
+}
+
+/** A fake HTTP answer with this status and body (as fetch's Response gives them). */
+const answer = (status, json) => ({ ok: status >= 200 && status < 300, status, json })
+
+test('getCis2Metadata throws Cis2MetadataError when the metadata server cannot be reached', async () => {
+  const unreachable = new Error('getaddrinfo ENOTFOUND meta.example')
   const { account, dispose } = await accountWithFakeMetadata('https://meta.example/down.json',
-    async () => { throw new Error('gateway timeout') })
-  assert.deepEqual(await account.getCis2Metadata('cis2:12754:0:01'),
-    { url: 'https://meta.example/down.json', metadata: null })
-  dispose()
+    async () => { throw unreachable })
+  try {
+    await assertMetadataError(account, {
+      message: 'The metadata of cis2:12754:0:01 could not be fetched from https://meta.example/down.json.',
+      url: 'https://meta.example/down.json',
+      status: undefined,
+      cause: unreachable
+    })
+  } finally {
+    dispose()
+  }
+})
+
+test('getCis2Metadata throws Cis2MetadataError on an HTTP error, even when the error page is JSON (404)', async () => {
+  const { account, dispose } = await accountWithFakeMetadata('https://meta.example/gone.json',
+    async () => answer(404, async () => ({ error: 'Not Found', status: 404 })))
+  try {
+    await assertMetadataError(account, {
+      message: 'The metadata server for cis2:12754:0:01 answered HTTP 404 (https://meta.example/gone.json).',
+      url: 'https://meta.example/gone.json',
+      status: 404,
+      cause: undefined
+    })
+  } finally {
+    dispose()
+  }
+})
+
+test('getCis2Metadata throws Cis2MetadataError when the server limits requests (429)', async () => {
+  const { account, dispose } = await accountWithFakeMetadata('https://meta.example/busy.json',
+    async () => answer(429, async () => { throw new SyntaxError('Unexpected token') }))
+  try {
+    await assertMetadataError(account, {
+      message: 'The metadata server for cis2:12754:0:01 answered HTTP 429 (https://meta.example/busy.json).',
+      url: 'https://meta.example/busy.json',
+      status: 429,
+      cause: undefined
+    })
+  } finally {
+    dispose()
+  }
+})
+
+test('getCis2Metadata throws Cis2MetadataError when the document is not JSON', async () => {
+  const notJson = new SyntaxError('Unexpected token < in JSON at position 0')
+  const { account, dispose } = await accountWithFakeMetadata('https://meta.example/page.html',
+    async () => answer(200, async () => { throw notJson }))
+  try {
+    await assertMetadataError(account, {
+      message: 'The metadata of cis2:12754:0:01 at https://meta.example/page.html is not JSON.',
+      url: 'https://meta.example/page.html',
+      status: 200,
+      cause: notJson
+    })
+  } finally {
+    dispose()
+  }
+})
+
+test('getCis2Metadata throws Cis2MetadataError when the document is JSON but not an object', async () => {
+  const { account, dispose } = await accountWithFakeMetadata('https://meta.example/list.json',
+    async () => answer(200, async () => ['not', 'an', 'object']))
+  try {
+    await assertMetadataError(account, {
+      message: 'The metadata of cis2:12754:0:01 at https://meta.example/list.json is not a JSON object.',
+      url: 'https://meta.example/list.json',
+      status: 200,
+      cause: undefined
+    })
+  } finally {
+    dispose()
+  }
+})
+
+test('Cis2MetadataError is a WdkError', () => {
+  const e = new Cis2MetadataError('message', { url: 'https://meta.example/x.json', status: 500 })
+  assert.equal(Object.getPrototypeOf(Cis2MetadataError), WdkError)
+  assert.equal(e.name, 'Cis2MetadataError')
+  assert.equal(e.url, 'https://meta.example/x.json')
+  assert.equal(e.status, 500)
 })

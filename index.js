@@ -17,7 +17,7 @@
 
 import WalletManagerConcordium from './src/WalletManagerConcordium.js'
 import WalletAccountConcordium, { AccountNotCreatedError, TransactionRejectedError } from './src/WalletAccountConcordium.js'
-import WalletAccountReadOnlyConcordium from './src/WalletAccountReadOnlyConcordium.js'
+import WalletAccountReadOnlyConcordium, { Cis2MetadataError } from './src/WalletAccountReadOnlyConcordium.js'
 
 export { CONCORDIUM_MAINNET_CONFIG, CONCORDIUM_TESTNET_CONFIG } from './src/config.js'
 
@@ -37,4 +37,4 @@ export { CONCORDIUM_MAINNET_CONFIG, CONCORDIUM_TESTNET_CONFIG } from './src/conf
 /** @typedef {import('./src/WalletAccountConcordium.js').BuildSponsorableTransferOptions} BuildSponsorableTransferOptions */
 
 export default WalletManagerConcordium
-export { WalletManagerConcordium, WalletAccountConcordium, WalletAccountReadOnlyConcordium, AccountNotCreatedError, TransactionRejectedError }
+export { WalletManagerConcordium, WalletAccountConcordium, WalletAccountReadOnlyConcordium, AccountNotCreatedError, TransactionRejectedError, Cis2MetadataError }

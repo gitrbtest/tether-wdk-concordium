@@ -99,3 +99,20 @@ test('a CIS-2 quote whose dry run fails is refused with the contract\'s reason (
     manager.dispose()
   }
 })
+
+test('a CIS-2 quote fails, rather than quoting less than the fee, when the transfer cannot be priced', async () => {
+  const manager = makeManager()
+  try {
+    const account = await manager.getAccountByPath(ACCOUNT_PATH)
+    const cannotBuild = new Error('createTransfer is not available')
+    account._getClient = async () => ({ getBlockChainParameters: async () => ({}) })
+    account._cis2Contract = async () => ({
+      dryRun: { transfer: async () => ({ tag: 'success', usedEnergy: 1000n }) },
+      createTransfer: () => { throw cannotBuild }
+    })
+    await assert.rejects(account.quoteTransfer({ token: 'cis2:12754:0:01', recipient: RECIPIENT, amount: 1n }),
+      (e) => e === cannotBuild)
+  } finally {
+    manager.dispose()
+  }
+})

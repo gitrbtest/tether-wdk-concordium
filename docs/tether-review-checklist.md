@@ -27,7 +27,7 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 
 ## Behavior
 
-- [x] **`npm test` passes: 109 tests, none `todo`, on Node 18, 22 and 24; every public method has a test, and every
+- [x] **`npm test` passes: 117 tests, none `todo`, on Node 18, 22 and 24; every public method has a test, and every
   error the package throws is reached by one.** Methods: `listTokens`, `sign` (the account's exact Ed25519
   signatures), `verify` (given those signatures: accepted against the account's key, refused for another message or
   key), `signTransaction` (signed with the account's key, checked with Concordium's SDK, nothing
@@ -42,18 +42,18 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
   only: see the next item for writes.
 - [x] **Live tests: reads and quotes on testnet, and a complete write per flow kind.** `WRITE=1 npm run
   test:integration`, 28 Nov 2026, 15 of 15 pass, on testnet (transactions read back from the chain):
-  - CCD transfer: `fec68d9ebd25504f1dbfcfee82be9400b947625b1cda35fd5317cc612ea8d48b`
-  - PLT transfer (TN), quote equal to the fee charged: `3191c1a393771a8de70ecef95474a5b2f4454896e67b8427824359ef8c882c26`
-  - CIS-2 transfer, quote equal to the fee charged: `7d6c369f7f180927bfc90d8ed409e236b65b9fa15c6b769689389c336cade585`
+  - CCD transfer: `61b7cfa9ca9e04ef7e37b80d4d5515269d1edb328cf1397ced6b6fff961219db`
+  - PLT transfer (TN), quote equal to the fee charged: `7c3bbd8845a2791fb1b8e4eacccf237952e2adb1a265f50bb6b4f8721dcdb122`
+  - CIS-2 transfer, quote equal to the fee charged: `4d10b99135d577db762ed3b5824105f4b761da24335dd034d200ea303a0def1f`
   - sponsored PLT transfer (the sender paid nothing, the sponsor the fee):
-    `1e6ff83177192c96d798b4da6f08265276e58d5a68b47a14b0380ed28bd7f6e2`
+    `d5e4208f273b41367f5f85bb028b4f0d1ea9ae4cae030b5787eec8aced1ac87e`
   - a sponsored transfer of a token not held, refused on chain and reported as `TransactionRejectedError`:
-    `f5d54ffbb68580963426565eb461233690478c5477ac6e4acd4e67faadb813de`
+    `86271b91cf224c7f06f02aaf83b0f6040c5558d93e286a8313d8e2b086f8e3ea`
 
   A first run failed once with "Duplicate nonce": Node runs test files in parallel, and two files send from the same
-  test account at the same moment. The live test files now run one after another (`--test-concurrency=1`). A later
-  run had one sponsored test fail with the node's gateway answering "HTTP status code 502" (`UNAVAILABLE`; nothing was
-  sent); rerun, it passed, and the run above is a full run after it.
+  test account at the same moment. The live test files now run one after another (`--test-concurrency=1`). Two later
+  runs each had one test fail because the node's gateway answered "HTTP status code 502" (`UNAVAILABLE`): a sponsored
+  submission once (nothing was sent) and a read once. The run above is a full run after them.
   Mainnet: not tested (no mainnet account).
 - [ ] **The same flow from the packed Bare entry: fails, no waiver.** `npm run test:bare` stops at step 1, loading the
   module, inside Concordium's SDK: `@concordium/web-sdk` 12.0.2 imports `RpcError` by name from
@@ -113,7 +113,7 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 |---|---|---|
 | M1 Run on Bare | entry present; does not load | `bare.js`, `exports["."].bare`; `npm run test:bare` |
 | M2 One copy of `@tetherto/wdk-wallet` | pass | `^1.0.0-beta.26`; `npm ls` with `@tetherto/wdk` shows one copy |
-| M3 Keep failures distinct | partly | **Error classes: met.** Invalid input (configuration, identity numbers, account path: 12 places) throws Tether's `ValueError`; an account without a node connection, `ProviderRequiredError`; a token or contract answer the module cannot use (PLT decimals missing, a CIS-2 dry run failing: 5 places), `WdkError` itself, as no narrower WDK error fits; `AccountNotCreatedError` and `TransactionRejectedError` extend `WdkError`; each has `@throws`. Messages unchanged. `test/unit/error-classes.test.mjs` checks each place's class and exact message; through Tether's Core with one copy of the base package, an app's `instanceof ValueError` and `instanceof WdkError` are true. One plain `Error` is left: the unreadable outcome of a sent transaction, which goes with M4. **Failures that become results: not met.** `getTransactionReceipt` returns `null` when the node fails, as for an unknown hash; a sent transaction whose fee cannot be read reports `fee: 0`; the CIS-2 quote falls back to a lower, execution-only estimate if the SDK lacks a helper (the SDK in use has it); `getCis2Metadata` returns `metadata: null` when the fetch fails (documented). Tether's rule: failures throw, never become an empty or successful result |
+| M3 Keep failures distinct | partly | **Error classes: met.** Invalid input (configuration, identity numbers, account path: 12 places) throws Tether's `ValueError`; an account without a node connection, `ProviderRequiredError`; a token or contract answer the module cannot use (PLT decimals missing, a CIS-2 dry run failing: 5 places), `WdkError` itself, as no narrower WDK error fits; `AccountNotCreatedError`, `TransactionRejectedError` and `Cis2MetadataError` extend `WdkError`; each has `@throws`. Messages unchanged. `test/unit/error-classes.test.mjs` checks each place's class and exact message; through Tether's Core with one copy of the base package, an app's `instanceof ValueError` and `instanceof WdkError` are true. One plain `Error` is left: the unreadable outcome of a sent transaction, which goes with M4. **Failures that become results: three fixed, one open.** Fixed: `getTransactionReceipt` returns `null` only when the node does not know the hash (`NOT_FOUND`), and throws the node's error otherwise (it returned `null` for both; checked on testnet: a known hash, an unknown hash, and an unreachable node); the CIS-2 quote no longer falls back to a lower, execution-only estimate when the transfer cannot be priced, the error comes through; `getCis2Metadata` throws `Cis2MetadataError` (extends `WdkError`, with the URL and the HTTP status) when the server cannot be reached, answers with an HTTP error, or sends something that is not a JSON object (it returned `metadata: null`, and did not check the HTTP status, so a JSON error page was returned as the metadata; on testnet the test token's IPFS gateway answered 429 and the error says so). Open: a sent transaction whose fee cannot be read reports `fee: 0` (goes with M4). Tether's rule: failures throw, never become an empty or successful result |
 | M4 Never lose a transaction | partly | A rejected outcome is `TransactionRejectedError`, with the hash and the reject reason; a success returns the hash. But if waiting for finalization fails (the node cannot be asked, or a timeout), the SDK's error comes through without the hash, although the transaction was already sent: the caller cannot follow it up. Tether's rule: keep a failed submission distinct from an unknown outcome, with the transaction's identifier |
 | M5 Add, don't redefine | pass (on this branch) | `toReadOnlyAccount()` now returns a read-only account (0.1.0 returned the full account, which can sign). `getAccount(index)` and `getFeeRates()` throw `NotImplementedError` (Concordium's paths need three numbers; fees are quoted per transaction), as the README says |
 | M6 Export what callers need | pass | `index.js` and `types/`: the manager, both account classes, the presets, the errors, the module's types and the base package's types its API uses |

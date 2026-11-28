@@ -18,8 +18,7 @@ import { parseConfig } from './config.js'
  *
  * @typedef {Object} Cis2Metadata
  * @property {string} url - The metadata URL the token's contract publishes on chain.
- * @property {Record<string, unknown> | null} metadata - The JSON document at that URL (name, symbol, decimals …), or
- *   null if it cannot be fetched or is not JSON.
+ * @property {Record<string, unknown>} metadata - The JSON document at that URL (name, symbol, decimals …).
  */
 
 /**
@@ -60,6 +59,29 @@ export class AccountNotCreatedError extends WdkError {
     this.name = 'AccountNotCreatedError'
     this.address = address
     this.path = path
+  }
+}
+
+/**
+ * The error a CIS-2 token's metadata is reported with when the document at its metadata URL cannot be used: the server
+ * cannot be reached, answers with an HTTP error, or sends something that is not a JSON object. The URL comes from the
+ * token's contract on chain, so it is on the error.
+ */
+export class Cis2MetadataError extends WdkError {
+  /**
+   * Creates a new CIS-2 metadata error.
+   *
+   * @param {string} message - The error's message.
+   * @param {Object} options - The error's details.
+   * @param {string} options.url - The metadata URL the token's contract publishes.
+   * @param {number} [options.status] - The server's HTTP status, when it answered.
+   * @param {unknown} [options.cause] - The underlying error, when there is one.
+   */
+  constructor (message, { url, status, cause }) {
+    super(message, cause === undefined ? undefined : { cause })
+    this.name = 'Cis2MetadataError'
+    this.url = url
+    this.status = status
   }
 }
 
@@ -204,15 +226,23 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * outcome).
    *
    * @param {string} hash - The transaction's hash, as hex.
-   * @returns {Promise<BlockItemStatus | null>} The node's status for the transaction, or null if the node has none or
-   *   cannot be asked.
+   * @returns {Promise<BlockItemStatus | null>} The node's status for the transaction, or null if the node does not know
+   *   the hash.
    * @throws {Error} If the hash is not a transaction hash (hex).
+   * @throws {Error} If the node cannot be asked (the node client's error; not null, so it is not mistaken for an
+   *   unknown hash).
    */
   async getTransactionReceipt (hash) {
     const s = this._sdk
     const client = await this._getClient()
     const h = s.TransactionHash.fromHexString(hash)
-    try { return (await client.getBlockItemStatus(h)) ?? null } catch { return null }
+    try {
+      return (await client.getBlockItemStatus(h)) ?? null
+    } catch (error) {
+      // Only "not found" means the node does not know the hash; any other failure is the caller's to see.
+      if (s.isRpcError(error) && error.code === 'NOT_FOUND') return null
+      throw error
+    }
   }
 
   // Token identifier convention (the WDK `tokenAddress` / `token` string):
@@ -243,7 +273,8 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @returns {Promise<Omit<TransferResult, 'hash'>>} The transfer's fee, in microCCD.
    * @throws {WdkError} If a PLT's decimals cannot be determined.
    * @throws {WdkError} If the CIS-2 dry run fails (the message has the contract's reason).
-   * @throws {Error} If the token identifier or the recipient cannot be read, or the node cannot be asked.
+   * @throws {Error} If the token identifier or the recipient cannot be read, the CIS-2 transfer cannot be priced, or the
+   *   node cannot be asked.
    */
   async quoteTransfer ({ token, recipient, amount }) {
     const ref = parseTokenRef(token)
@@ -259,8 +290,10 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    *
    * @see https://proposals.concordium.com/CIS/cis-2.html#token-metadata-json
    * @param {string} tokenAddress - The CIS-2 token ('cis2:<index>:<subindex>:<tokenIdHex>').
-   * @returns {Promise<Cis2Metadata>} The metadata URL, and the document found there (null if it cannot be fetched).
+   * @returns {Promise<Cis2Metadata>} The metadata URL, and the document found there.
    * @throws {NotImplementedError} If the token is a PLT (PLTs have no metadata URL on chain).
+   * @throws {Cis2MetadataError} If the metadata server cannot be reached, answers with an HTTP error, or sends
+   *   something that is not a JSON object (the error has the URL, and the HTTP status when the server answered).
    * @throws {Error} If the contract is not a CIS-2 contract, or the node cannot be asked.
    */
   async getCis2Metadata (tokenAddress) {
@@ -270,8 +303,28 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     }
     const contract = await this._cis2Contract(ref)
     const { url } = await contract.tokenMetadata(ref.tokenId)
-    let metadata = null
-    try { metadata = await (await this._fetch(url)).json() } catch { /* url unreachable / not JSON */ }
+
+    let response
+    try {
+      response = await this._fetch(url)
+    } catch (cause) {
+      throw new Cis2MetadataError(`The metadata of ${tokenAddress} could not be fetched from ${url}.`, { url, cause })
+    }
+    const { status } = response
+    if (!response.ok) {
+      // An HTTP error is not metadata, even when the server's error page is JSON.
+      throw new Cis2MetadataError(`The metadata server for ${tokenAddress} answered HTTP ${status} (${url}).`,
+        { url, status })
+    }
+    let metadata
+    try {
+      metadata = await response.json()
+    } catch (cause) {
+      throw new Cis2MetadataError(`The metadata of ${tokenAddress} at ${url} is not JSON.`, { url, status, cause })
+    }
+    if (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      throw new Cis2MetadataError(`The metadata of ${tokenAddress} at ${url} is not a JSON object.`, { url, status })
+    }
     return { url, metadata }
   }
 
@@ -340,12 +393,10 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     // Build the same Update transaction (declared energy = the used energy) and
     // price it with getEnergyCost, which adds the base cost. This makes the quote
     // equal what the node actually charges (base + execution), matching the PLT
-    // path. Fall back to execution-only if this SDK build lacks the helpers.
-    let energy = dry.usedEnergy
-    try {
-      const tx = contract.createTransfer({ energy: dry.usedEnergy }, transfer)
-      energy = s.getEnergyCost(s.AccountTransactionType.Update, tx.payload, 1n)
-    } catch { /* older SDK: keep execution-only estimate */ }
+    // path. If the transfer cannot be priced, the error comes through: an execution-only estimate would be less than
+    // the fee charged.
+    const tx = contract.createTransfer({ energy: dry.usedEnergy }, transfer)
+    const energy = s.getEnergyCost(s.AccountTransactionType.Update, tx.payload, 1n)
 
     const feeAmount = s.convertEnergyToMicroCcd(energy, cp?.value ?? cp)
     return { fee: BigInt(feeAmount?.microCcdAmount ?? feeAmount?.value ?? feeAmount) }

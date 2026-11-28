@@ -72,8 +72,8 @@ export type FeeQuote = Omit<TransactionResult, 'hash'>;
 export interface Cis2Metadata {
   /** The metadata URL the token's contract publishes on chain. */
   url: string;
-  /** The JSON document at that URL (name, symbol, decimals …), or null if it cannot be fetched or read. */
-  metadata: Record<string, unknown> | null;
+  /** The JSON document at that URL (name, symbol, decimals …). */
+  metadata: Record<string, unknown>;
 }
 
 /** A node connection a read-only account can share, as a full account's `toReadOnlyAccount` does. */
@@ -127,6 +127,18 @@ export class TransactionRejectedError extends WdkError {
 }
 
 /**
+ * The error a CIS-2 token's metadata is reported with when the document at its metadata URL cannot be used: the server
+ * cannot be reached, answers with an HTTP error, or sends something that is not a JSON object.
+ */
+export class Cis2MetadataError extends WdkError {
+  constructor(message: string, options: { url: string; status?: number; cause?: unknown });
+  /** The metadata URL the token's contract publishes on chain. */
+  url: string;
+  /** The server's HTTP status, when it answered. */
+  status?: number;
+}
+
+/**
  * A Concordium account that can only read: no keys, so it cannot sign or send. Get one from a full account
  * (toReadOnlyAccount, sharing its node connection), or for any address with a configuration such as
  * CONCORDIUM_TESTNET_CONFIG.
@@ -141,7 +153,8 @@ export class WalletAccountReadOnlyConcordium extends WalletAccountReadOnly {
   /** The CCD balance of any account, by its Base58 address, in microCCD. */
   getBalanceForAddress(address: string): Promise<bigint>;
   /**
-   * The node's status for a transaction, or null if the node has none or does not know the hash.
+   * The node's status for a transaction, or null if the node does not know the hash; if the node cannot be asked, its
+   * error is thrown.
    * @deprecated The base package deprecates this in favour of `getTransaction`.
    */
   getTransactionReceipt(hash: string): Promise<BlockItemStatus | null>;
@@ -157,7 +170,7 @@ export class WalletAccountReadOnlyConcordium extends WalletAccountReadOnly {
   getTokenBalance(tokenAddress: string): Promise<bigint>;
   /** The fee a token transfer would cost, in microCCD, without sending it. */
   quoteTransfer(options: TransferOptions): Promise<Omit<TransferResult, 'hash'>>;
-  /** A CIS-2 token's metadata: its URL, and the document found there (null if it cannot be fetched). */
+  /** A CIS-2 token's metadata: its URL, and the document found there; throws Cis2MetadataError if it cannot be used. */
   getCis2Metadata(tokenAddress: string): Promise<Cis2Metadata>;
 }
 

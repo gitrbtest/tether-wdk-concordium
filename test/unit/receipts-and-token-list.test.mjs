@@ -29,18 +29,31 @@ test('getTransactionReceipt returns the node\'s status for the transaction, aske
   }
 })
 
-test('getTransactionReceipt returns null when the node has no status or cannot be asked', async () => {
-  const none = await accountWithStatus(async () => undefined)
+test('getTransactionReceipt returns null when the node does not know the hash (NOT_FOUND)', async () => {
+  const { account, dispose } = await accountWithStatus(async () => { throw new sdk.RpcError('transaction not found.', 'NOT_FOUND') })
   try {
-    assert.equal(await none.account.getTransactionReceipt(HASH), null)
+    assert.equal(await account.getTransactionReceipt(HASH), null)
   } finally {
-    none.dispose()
+    dispose()
   }
-  const failing = await accountWithStatus(async () => { throw new Error('unavailable') })
+})
+
+test('getTransactionReceipt returns null when the node gives no status', async () => {
+  const { account, dispose } = await accountWithStatus(async () => undefined)
   try {
-    assert.equal(await failing.account.getTransactionReceipt(HASH), null)
+    assert.equal(await account.getTransactionReceipt(HASH), null)
   } finally {
-    failing.dispose()
+    dispose()
+  }
+})
+
+test('getTransactionReceipt throws the node\'s error when the node cannot be asked (not null)', async () => {
+  const unavailable = new sdk.RpcError('Received HTTP status code 502', 'UNAVAILABLE')
+  const { account, dispose } = await accountWithStatus(async () => { throw unavailable })
+  try {
+    await assert.rejects(account.getTransactionReceipt(HASH), (e) => e === unavailable)
+  } finally {
+    dispose()
   }
 })
 
