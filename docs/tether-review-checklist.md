@@ -25,11 +25,13 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 
 ## Behavior
 
-- [ ] **`npm test` passes (62 tests, none `todo`), but not every method has a test.** No test calls `listTokens`,
-  `sign`, `verify`, `signTransaction` or `getTransactionReceipt` (the examples `example-verify.mjs` and
-  `example-send.mjs` use some of them). Of the errors it throws, `AccountNotCreatedError`, the
-  `NotImplementedError`s, `DisposalError` and `ValueError` have unit tests; `TransactionRejectedError` is tested only
-  by a live test that needs `WRITE=1` (not run here); the 21 plain `Error`s are not tested one by one.
+- [x] **`npm test` passes: 83 tests, none `todo`; every public method has a test, and every error the package
+  throws is reached by one.** Methods: `listTokens`, `sign`, `verify` (real Ed25519 signatures, against the account's
+  key and another key), `signTransaction` (signed with the account's key, checked with Concordium's SDK, nothing
+  sent) and `getTransactionReceipt` gained tests. Errors: `TransactionRejectedError` (a transfer refused on chain),
+  the old configuration names, an account without a node connection, a PLT without decimals (quote and transfer), a
+  CIS-2 dry run that fails (transfer and quote) gained tests; `node --test --experimental-test-coverage` shows every
+  `throw` line in `src/` run by a unit test (lines 87 %). The send and sponsored paths are run by the live tests.
 - [x] **The main flow runs end to end through Core, live** (testnet; Concordium's chain cannot run on a fork): the
   packed module registered with Tether's published `@tetherto/wdk` 1.0.0-beta.23 (`registerWallet`), the test account
   got with `getAccountByPath`, its address, CCD, PLT and CIS-2 balances, CCD and PLT fee quotes, its read-only account
@@ -79,6 +81,6 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 
 - Kebab-case file names (Tether's template uses `wallet-manager-<chain>.js`): a rename touches every import and is the
   change most likely to collide with other work, so it is left for the maintainers to decide.
-- The open items above: tests for the five untested methods, WDK errors (M3), keeping the hash when the wait for
+- The open items above: WDK errors (M3), keeping the hash when the wait for
   finalization fails (M4), the README's supported WDK versions, fee caps and the metadata fetch, the review skills,
   the writes per flow kind, and Bare (Concordium's SDK).
