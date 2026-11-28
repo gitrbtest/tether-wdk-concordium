@@ -27,7 +27,7 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 
 ## Behavior
 
-- [x] **`npm test` passes: 86 tests, none `todo`, on Node 18, 22 and 24; every public method has a test, and every
+- [x] **`npm test` passes: 89 tests, none `todo`, on Node 18, 22 and 24; every public method has a test, and every
   error the package throws is reached by one.** Methods: `listTokens`, `sign` (the account's exact Ed25519
   signatures), `verify` (given those signatures: accepted against the account's key, refused for another message or
   key), `signTransaction` (signed with the account's key, checked with Concordium's SDK, nothing
@@ -42,13 +42,13 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
   only: see the next item for writes.
 - [x] **Live tests: reads and quotes on testnet, and a complete write per flow kind.** `WRITE=1 npm run
   test:integration`, 28 Nov 2026, 15 of 15 pass, on testnet (transactions read back from the chain):
-  - CCD transfer: `5f3e443e89abd5c58839f831089c8094cba51897db1ec781e40379b9a2f617c5`
-  - PLT transfer (TN), quote equal to the fee charged: `92453a032e7c25737bb4b494f534848e4e47fe3923db07d18f56ad0a392abee5`
-  - CIS-2 transfer, quote equal to the fee charged: `cf12367ff0b46a4207f838f6b885b05cadb34e96764058ce45029d53a16a8c86`
+  - CCD transfer: `4e68ac3423d777a72db37a06f372cf09cf4b87e9cea7afd7fd9f908e4a44d967`
+  - PLT transfer (TN), quote equal to the fee charged: `5aaf4f8e8944ba30b8fb1ae235cf82bf2156241eb004f76d876e1a222b4794a4`
+  - CIS-2 transfer, quote equal to the fee charged: `474d4dd58f9eaf21b41260838d948559348fa447e4844e29dadeba12765d04c9`
   - sponsored PLT transfer (the sender paid nothing, the sponsor the fee):
-    `bc3feb50e25c4665e1bc7351cb30e0b3404b22e14e4991e09b0c6607ba980e5f`
+    `874055b022bc017bcc258754721fca25db48e7f56654560e280f4795f430b9d2`
   - a sponsored transfer of a token not held, refused on chain and reported as `TransactionRejectedError`:
-    `705aab38590921e7f976973f9e6a83484a2b8f3477ec912d0c2c3fdcf0c90ee3`
+    `4fe8a531f906478c4777ed337553821e31ad4b393d7817f7007a7553ebc1d361`
 
   A first run failed once with "Duplicate nonce": Node runs test files in parallel, and two files send from the same
   test account at the same moment. The live test files now run one after another (`--test-concurrency=1`).
@@ -60,7 +60,8 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
   The README's "Bare" section has the reproducer and the affected operations (all).
 - [x] **Disposal is tested through both the manager and the account** (`test/unit/dispose.test.mjs`: the seed is
   zeroed and dropped; an account keeps its public key and loses its private key; accounts cannot be got after
-  disposal). A read-only account holds no keys.
+  disposal, and the node is not contacted; a disposed account's signing throws `DisposalError`, Tether's error for
+  this). A read-only account holds no keys.
 - [x] **`wdk-review-jsdocs`, `wdk-review-dts` and `wdk-review-tests`: run, and their findings fixed where the fix
   changes no code.** Tether's three review skills
   ([tetherto/wdk-agent-skills](https://github.com/tetherto/wdk-agent-skills) at `2ade671`), applied by hand:

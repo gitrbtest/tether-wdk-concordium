@@ -86,9 +86,11 @@ export default class WalletManagerConcordium extends WalletManager {
 
   /** @private */
   async _lookupAccountInfo (providerIndex, identityIndex, credNumber) {
+    // The seed first: a disposed manager fails here, before any node is contacted.
+    const seedHex = this._seedHex
     const global = await this._getGlobal()
     const onChainCommitmentKey = global?.onChainCommitmentKey ?? global?.value?.onChainCommitmentKey
-    const wallet = sdk.ConcordiumHdWallet.fromHex(this._seedHex, this._ccd.derivationNetwork)
+    const wallet = sdk.ConcordiumHdWallet.fromHex(seedHex, this._ccd.derivationNetwork)
     const credentialId = sdk.CredentialRegistrationId.fromHexString(
       wallet.getCredentialId(providerIndex, identityIndex, credNumber, { onChainCommitmentKey }).toString('hex')
     )

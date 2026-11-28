@@ -1,4 +1,4 @@
-import { NotImplementedError } from '@tetherto/wdk-wallet'
+import { DisposalError, NotImplementedError } from '@tetherto/wdk-wallet'
 import * as plt from '@concordium/web-sdk/plt'
 import WalletAccountReadOnlyConcordium, { AccountNotCreatedError, parseTokenRef, tokenDecimals } from './WalletAccountReadOnlyConcordium.js'
 
@@ -174,6 +174,8 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
 
   /** @private */
   _signer () {
+    // Every signature goes through here: a disposed account has no key derivation left.
+    if (this._disposed) throw new DisposalError('The account has been disposed.')
     const keyHex = Buffer.from(
       this._wallet.getAccountSigningKey(this._providerIndex, this._identityIndex, this._credNumber)
     ).toString('hex')
@@ -200,7 +202,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @param {Transaction} tx - The transfer: the recipient's Base58 address and the amount in microCCD.
    * @returns {Promise<SignedTransaction>} The signed transaction, ready for `sendTransaction`.
    * @throws {Error} If the recipient is not a Base58 account address, or the node cannot be asked for the nonce.
-   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async signTransaction (tx) {
     const transaction = await this._buildTransfer(tx)
@@ -233,7 +235,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @throws {TransactionRejectedError} If the transaction is finalized but refused on chain (its fee was paid).
    * @throws {Error} If the finalized outcome cannot be read (the message has the hash).
    * @throws {Error} If the node refuses the transaction (e.g. a nonce or signature problem), or cannot be asked.
-   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   * @throws {DisposalError} If the account has been disposed and the transfer is a request (it needs the key to sign).
    */
   async sendTransaction (tx) {
     const client = await this._getClient()
@@ -250,7 +252,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    *
    * @param {string} message - The message to sign.
    * @returns {Promise<string>} The message's signature, as JSON text (for `verify`).
-   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async sign (message) {
     const s = this._sdk
@@ -271,7 +273,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @throws {Error} If the CIS-2 dry run fails (nothing is sent; the message has the contract's reason).
    * @throws {Error} If the token identifier or recipient cannot be read, the node refuses the transfer or cannot be
    *   asked, or the finalized outcome cannot be read.
-   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async transfer ({ token, recipient, amount }) {
     const ref = parseTokenRef(token)
@@ -379,7 +381,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    *
    * @param {SponsoredTransactionJSON} transactionJson - The unsigned transaction, from `buildSponsorableTransfer`.
    * @returns {Promise<SponsoredTransactionJSON>} The transaction with the sender's signature added.
-   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async signAsAccountToBeSponsored (transactionJson) {
     return this._addAccountSignature(transactionJson)
@@ -391,7 +393,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    *
    * @param {SponsoredTransactionJSON} sponsorSignedJson - The transaction, already signed by the sponsor.
    * @returns {Promise<SponsoredTransactionJSON>} The transaction with both signatures.
-   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async signAsAccountPreSponsored (sponsorSignedJson) {
     return this._addAccountSignature(sponsorSignedJson)
@@ -404,7 +406,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @param {SponsoredTransactionJSON} transactionJson - The unsigned transaction, from the sender's
    *   `buildSponsorableTransfer`.
    * @returns {Promise<SponsoredTransactionJSON>} The transaction with the sponsor's signature added.
-   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async signAsSponsorToBeSigned (transactionJson) {
     return this._addSponsorSignature(transactionJson)
@@ -416,7 +418,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    *
    * @param {SponsoredTransactionJSON} accountSignedJson - The transaction, already signed by the sender.
    * @returns {Promise<SponsoredTransactionJSON>} The transaction with both signatures.
-   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async signAsSponsorSigned (accountSignedJson) {
     return this._addSponsorSignature(accountSignedJson)

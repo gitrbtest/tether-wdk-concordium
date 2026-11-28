@@ -2,7 +2,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DisposalError } from '@tetherto/wdk-wallet'
-import { makeManager, ACCOUNT_PATH } from '../helpers.mjs'
+import WalletManagerConcordium from '../../index.js'
+import * as sdk from '@concordium/web-sdk'
+import { makeManager, ACCOUNT_PATH, CONFIG, TEST_SEED } from '../helpers.mjs'
 
 test('dispose zeroes the seed bytes and drops the seed', () => {
   const manager = makeManager()
@@ -39,4 +41,32 @@ test('accounts cannot be derived after dispose', async () => {
   const manager = makeManager()
   manager.dispose()
   await assert.rejects(() => manager.getAccountByPath(ACCOUNT_PATH), DisposalError)
+})
+
+test('a disposed manager refuses an account before contacting the node (the real lookup, not a stub)', async () => {
+  const manager = new WalletManagerConcordium(TEST_SEED, CONFIG)
+  const nodeCalls = []
+  manager._getClient = async () => { nodeCalls.push('getClient'); throw new Error('the node must not be contacted') }
+  manager.dispose()
+  await assert.rejects(manager.getAccountByPath(ACCOUNT_PATH),
+    { name: 'DisposalError', message: 'The wallet manager has been disposed.' })
+  assert.deepEqual(nodeCalls, [])
+})
+
+test('a disposed account refuses to sign a message, with DisposalError', async () => {
+  const manager = makeManager()
+  const account = await manager.getAccountByPath(ACCOUNT_PATH)
+  manager.dispose()
+  await assert.rejects(account.sign('hello'), { name: 'DisposalError', message: 'The account has been disposed.' })
+})
+
+test('a disposed account refuses to sign a transaction, with DisposalError', async () => {
+  const manager = makeManager()
+  const account = await manager.getAccountByPath(ACCOUNT_PATH)
+  account._getClient = async () => ({
+    getNextAccountNonce: async () => ({ nonce: sdk.SequenceNumber.create(1n), allFinal: true })
+  })
+  manager.dispose()
+  await assert.rejects(account.signTransaction({ to: '4kJZHvmLwMJjPp58ie7ZZirRkSZL1WLfcKbcrCdBAzweSj9fTU', value: 1n }),
+    { name: 'DisposalError', message: 'The account has been disposed.' })
 })
