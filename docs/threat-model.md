@@ -66,7 +66,7 @@ takes keys as text, which cannot be wiped. Zeroing reduces how long secrets are 
 | Threat | Defence | Left to the wallet |
 | --- | --- | --- |
 | another program on the computer catches the return | the built-in listener answers only this computer (127.0.0.1), at a random, unguessable path, takes one return only, accepts only an address that starts with its own return address (and of limited size), and stops after it, a timeout, or cancelling | phone and web wallets catch the return their own way: an app link or own scheme, or their own page |
-| the reply is lost when the app closes | `parseIdentityCallback` + `waitForIdentity` let the wallet save the reply and continue after a restart | save the reply before waiting |
+| the reply is lost when the app closes | `completeVerification` takes the reference and the reply, so the wallet can save both and continue after a restart, in a new manager | save the reply before waiting |
 | the provider's reply (its `code_uri`) is copied: a log, a crash report, a backup | the `code_uri` is an address where the provider serves the issued identity, with the person's details, to anyone who has it, with no login (checked on testnet: it still works months later); its long random part makes it impossible to guess, but not safe to leak. It does not give the power to use the identity (creating accounts or answering questions needs the seed phrase). The packages never put it in an error message | keep a saved reply in secure storage, never log it, delete it once the identity is collected |
 
 ### The network and the provider list

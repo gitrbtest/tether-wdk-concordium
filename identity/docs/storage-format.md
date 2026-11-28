@@ -16,7 +16,7 @@ The package stores nothing itself: the wallet keeps the text its own way, as it 
 ## Overview
 
 ```
- identity (held by ConcordiumIdentity)
+ identity (held by IdentityManagerConcordium)
       │  exportIdentity()
       ▼
  JSON text (NOT encrypted)        → the wallet keeps it in its secure storage, next to the seed phrase

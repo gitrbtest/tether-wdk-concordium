@@ -1,6 +1,6 @@
-# The identity package inside WDK (a proposal)
+# The identity module and WDK (a proposal)
 
-A short guide to `@concordium/wdk-identity-concordium/wdk`: what it is, how it maps onto the package, and how it was
+A short guide to `@concordium/wdk-identity-concordium` as a WDK module: what it is, how it is built, and how it was
 tested. The WDK side of the proposal is explained in
 [the WDK fork's proposal document](https://github.com/gitrbtest/wdk/blob/feature/identity/docs/proposals/identity.md).
 
@@ -8,26 +8,43 @@ tested. The WDK side of the proposal is explained in
 
 WDK's `registerProtocol` accepts six kinds of protocol (swap, bridge, lending, fiat, swidge, SDA) and ignores anything
 else, and its protocols act on an existing account. On Concordium the identity comes first and accounts are created
-from it. So the proposal adds a place for identity to WDK, and this entry is Concordium's implementation of it:
+from it. So the proposal adds a place for identity to WDK, and this module is Concordium's implementation of it:
 
 ```
-WDK (proposal fork)                         this package's /wdk entry           this package (unchanged)
-──────────────────                          ─────────────────────────           ────────────────────────
-abstract IdentityManager   ◄── extends ──   ConcordiumIdentityManager   ──►     ConcordiumIdentity
-abstract IdentityProtocol  ◄── extends ──   ConcordiumIdentityProtocol  ──►     describeProofRequest, prove
+WDK (proposal fork)                          this module
+──────────────────                           ───────────
+abstract IdentityManager   ◄── extends ──    IdentityManagerConcordium    ──► issuance/, account/, recovery/, proofs/, …
+abstract IdentityProtocol  ◄── extends ──    IdentityProtocolConcordium   ──► the manager's prove, from the account
 registerIdentity, registerIdentityProtocol, getIdentity, getIdentityProtocol: WDK builds both, with its seed
 ```
+
+## Built as a WDK module
+
+As in Tether's own modules (e.g. `@tetherto/wdk-wallet-evm`, whose `WalletManagerEvm` is its main export and does
+the work itself):
+
+- **The WDK classes are the module.** The main entry exports `IdentityManagerConcordium` (also as the default export)
+  and `IdentityProtocolConcordium`. The manager does the work itself, with the module's internal parts (issuance,
+  account creation, recovery, proofs, storage); there is no other public class behind it.
+- **WDK's errors, directly.** The module's errors (`IdentityIssuanceError`, `AccountCreationError`, `ProofError`, …)
+  extend WDK's `IdentityError`: `reason` is WDK's, and `concordiumReason` says more precisely what happened on
+  Concordium. No identity held is an `IdentityError` `IDENTITY_NOT_FOUND`; invalid options are `ValueError`; a disposed
+  manager throws `DisposalError`. Nothing is translated at the edge.
+- **WDK's seed handling.** The manager's seed is the base class's own copy, erased by `dispose()`.
+- **One summary.** Every method that returns an identity gives WDK's `IdentitySummary` (`{ identity, provider,
+  createdAt, validTo }`), plus Concordium's `maxAccounts`.
+- **`@tetherto/wdk-wallet` is a dependency**, as in Tether's modules (for now, the proposal's fork).
 
 ## Using it
 
 ```js
 import WDK from '@tetherto/wdk';
-import { ConcordiumIdentityManager, ConcordiumIdentityProtocol } from '@concordium/wdk-identity-concordium/wdk';
+import { IdentityManagerConcordium, IdentityProtocolConcordium } from '@concordium/wdk-identity-concordium';
 
 const wdk = new WDK(seedPhrase)
   .registerWallet('concordium', WalletManagerConcordium, { ...CONCORDIUM_TESTNET_CONFIG })
-  .registerIdentity('concordium', ConcordiumIdentityManager, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node })
-  .registerIdentityProtocol('concordium', 'concordium-id', ConcordiumIdentityProtocol);
+  .registerIdentity('concordium', IdentityManagerConcordium, { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node })
+  .registerIdentityProtocol('concordium', 'concordium-id', IdentityProtocolConcordium);
 
 const identities = wdk.getIdentity('concordium');
 const { url, identity } = await identities.startVerification({ provider: '0', returnUrl });
@@ -38,70 +55,55 @@ const account = await wdk.getAccountByPath('concordium', path);
 const proof = await account.getIdentityProtocol('concordium-id').prove(question);
 ```
 
-The configuration is `ConcordiumIdentity`'s, plus its options `fetch` and `cryptography`. An identity is referred to
-as `{ providerIndex, identityIndex }`. `@tetherto/wdk-wallet` is an optional peer dependency: the app's single copy
-must be the one WDK uses, so that WDK recognises the identity protocol class.
+The configuration: `useMainnetKeyDerivation`, `identityProviders`, `node`, and optionally `fetch` and `cryptography`.
+An identity is referred to as `{ providerIndex, identityIndex }`.
 
-## How it maps onto the package
+## The manager's methods
 
-| WDK method | Calls | Notes |
-|---|---|---|
-| `getProviders()` | `IdentityProviders.list()` | checked against the chain; each provider's published description and website |
-| `startVerification({ provider, returnUrl, identityIndex? })` | `nextIdentityIndex`, `createIdentityRequest` | `provider` is an id from `getProviders()` (`ValueError` otherwise) |
-| `completeVerification(identity, reply)` | `retrieveIdentity` | |
-| `recover()` | `recoverAll` | refused (`PROVIDER_ERROR`, try again) if a provider could not be asked part way, rather than a silently shorter list |
-| `createAccount(identity, { index? })` | `nextCredNumber`, `createAccount` | returns `{ path, address }` for `wdk.getAccountByPath` |
-| `exportIdentity` / `importIdentity` | the same | |
-| `prove(identity, request)` | `prove` | from the identity itself, naming no account |
-| protocol `describeRequest(request)` | `describeProofRequest`, `describeProofContext` | the consent wording |
-| protocol `prove(request)` | `prove` with the account's number | read from the account's path `'<provider>/<identity>/<account>'` |
+| The proposed interface | What it does |
+|---|---|
+| `getProviders()` | the providers the user can verify with, checked against the chain; each with its `kind` (`'person'` or `'company'`, a Concordium addition), and its published description and website |
+| `startVerification({ provider, returnUrl, identityIndex? })` | the provider's page and the new identity's reference (the next free identity number unless given) |
+| `completeVerification(identity, reply, { timeoutMs?, intervalMs?, signal? })` | collects the identity from the address the provider sent the user back to (also after an app restart, on a new manager, with the kept reference and reply) |
+| `recover()` | every identity of the seed, with its accounts; refused (`PROVIDER_ERROR`, try again) if a provider could not be asked part way, rather than a silently shorter list |
+| `createAccount(identity, { index?, revealAttributes?, … })` | an account on chain (the next free number unless given); `path` is what `wdk.getAccountByPath` takes |
+| `exportIdentity(identity)` / `importIdentity(text)` | the identity as text for the wallet's secure storage, and back |
+| `prove(identity, request, { credNumber?, context? })` | a proof from the identity itself, or from one of its accounts |
+
+Concordium's own steps, as Tether's chain modules add chain-specific methods, each taking the identity first as WDK's
+methods do: `recoverIdentity`,
+`recoverAll`, `findAccounts`, `nextIdentityIndex`, `nextCredNumber`, `accountsThatCanAnswer`.
+
+| The protocol | What it does |
+|---|---|
+| `describeRequest(request)` | the consent wording (`describeProofRequest`, `describeProofContext`) |
+| `prove(request)` | the manager's `prove`, from this account (read from its path `'<provider>/<identity>/<account>'`) |
 
 ## Errors
 
-The package's errors come out as WDK's `IdentityError`, with the package's own error as its `cause`:
-
-| `reason` | From |
+| WDK's `reason` | From (`concordiumReason`) |
 |---|---|
-| `PROVIDER_ERROR` | the provider failed, or could not be asked or used |
-| `VERIFICATION_REJECTED` | the provider refused, or what came back is not a genuine identity for this seed |
-| `IDENTITY_NOT_FOUND` | the identity is not held, or not this seed's |
-| `IDENTITY_EXPIRED` | the identity is no longer valid |
-| `ACCOUNT_LIMIT_REACHED` | the identity has no accounts left |
-| `INVALID_REQUEST` | the website's question is not valid (or not anchored, or not final yet) |
+| `PROVIDER_ERROR` | the provider failed, or could not be asked or used (`provider-error`, `network`; waiting for it: `timeout`, `cancelled`) |
+| `VERIFICATION_REJECTED` | the provider refused (`rejected`), or what came back is not a genuine identity (`not-genuine`) |
+| `IDENTITY_NOT_FOUND` | the identity is not held, or not this seed's (`not-held`, `not-yours`, `unreadable`) |
+| `IDENTITY_EXPIRED` | the identity is no longer valid (`identity-expired`) |
+| `ACCOUNT_LIMIT_REACHED` | the identity has no accounts left (`max-accounts`) |
+| `INVALID_REQUEST` | the website's question is not valid, not anchored, or not final yet; an unknown attribute |
 | `CANNOT_PROVE` | the identity cannot truly answer it (e.g. younger than asked), or the question does not accept it |
-| `CHAIN_ERROR` | the chain refused or did not confirm (e.g. creating an account), or could not be reached |
-
-A disposed manager throws `DisposalError`, and invalid options `ValueError`, as WDK's wallets do.
+| `CHAIN_ERROR` | the chain could not be reached (`node`), or refused or did not confirm a new account (`rejected`, `expired`, `timeout`, `cancelled`) |
 
 ## Tested
 
 - `test/unit/9-wdk/wdk-identity.test.mjs`, 18 tests through the proposal's WDK, offline: registering, the providers,
   verification, export and import, recovery on a new phone (including a provider failing part way), the consent
-  wording, a proof from an account checked with Concordium's own verifier, every error reason, disposal. Also on
-  Node.js 18.
-- `npm run example:wdk-identity`: the whole journey live on testnet (verify with the test provider, create an account,
-  get it through WDK, prove "over 18" from it); the shop's check accepted it.
-
-## Try it
-
-```bash
-git clone https://github.com/gitrbtest/tether-wdk-concordium.git
-cd tether-wdk-concordium
-git checkout p2/21-wdk-identity
-npm install                      # the repository root: the Concordium wallet module, which the demo uses too
-cd identity
-npm install                      # this package, with the WDK forks
-npm run example:wdk-identity     # OPEN_BROWSER=1 opens the provider's page for you
-```
-
-Concordium's test provider shows a form with made-up details: keep them and press Submit. The demo writes to testnet:
-an identity and an account (free), and the shop's question (about 5 testnet CCD, paid by a sponsor account). Tests:
-`npm test` in `identity/` (offline).
+  wording, a proof from an account checked with Concordium's own verifier, every error class and reason, disposal.
+- The rest of `npm test` (offline) uses the same manager directly, step by step.
 
 ## Status
 
 A proposal: it depends on the WDK forks
 ([wdk](https://github.com/gitrbtest/wdk/tree/feature/identity),
-[wdk-wallet](https://github.com/gitrbtest/wdk-wallet/tree/feature/identity)), installed as this package's dev
-dependencies. Nothing changes in the package's main entry. If Tether accepts the WDK changes, the dependency lines move
-to Tether's published versions; names and shapes may change with their review.
+[wdk-wallet](https://github.com/gitrbtest/wdk-wallet/tree/feature/identity)): `@tetherto/wdk-wallet` as a
+dependency, `@tetherto/wdk` for the tests. Until Tether publishes the identity interface, the module cannot be
+installed from npm without them. If Tether accepts the WDK changes, the dependency lines move to Tether's published
+versions; names and shapes may change with their review.

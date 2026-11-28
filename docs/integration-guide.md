@@ -79,7 +79,8 @@ npm install @tetherto/wdk    # only if your wallet runs several chains through W
 `@concordium/web-sdk` is Concordium's own library; you need it for the node connection below.
 
 **Until the identity package is published on npm, install it from a checkout of this repository:
-`npm install ./identity`.**
+`npm install ./identity`.** It brings in WDK's base package from the proposal's fork (`@tetherto/wdk-wallet`, see
+the WDK note below), as WDK modules depend on it.
 
 The identity package's main part uses nothing that only works in Node.js, so it is meant for browsers and phones
 too (so far it is tested on Node.js). Its optional desktop helper (chapter 3) comes from
@@ -108,7 +109,7 @@ identity package) both set it to `false`; for mainnet, use the two mainnet prese
 
 ```js
 import WalletManagerConcordium, { CONCORDIUM_TESTNET_CONFIG } from '@concordium/wdk-wallet-concordium';
-import { ConcordiumIdentity, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
+import { IdentityManagerConcordium, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 
 const seedPhrase = await loadSeedPhrase();   // your wallet's own code: read the user's words from secure storage
@@ -125,42 +126,53 @@ const identityProviders = await (await fetch('https://wallet-proxy.testnet.conco
 const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
 const config = { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node };
 
-// 3. The identity package.
-const identity = new ConcordiumIdentity(seedPhrase, config);
+// 3. The identity module.
+const identity = new IdentityManagerConcordium(seedPhrase, config);
 ```
 
 The rest of this guide uses `seedPhrase`, `wallet`, `config` and `identity` from here.
 
 **If your wallet already uses WDK** (Tether's Wallet Development Kit, which runs several chains from one seed
-phrase), add Concordium next to your other chains. WDK creates the wallet module for you, so step 1 above is
-skipped; steps 2 and 3 stay, because the identity package is not part of WDK. Do this once, when the user unlocks
-the wallet. For example, in a wallet that already has Ethereum (new lines marked `// NEW`):
+phrase), add Concordium next to your other chains. WDK creates both for you from its own copy of the seed phrase:
+the wallet module (`registerWallet`, so step 1 above is skipped) and the identity module (`registerIdentity`,
+instead of step 3); step 2, the configuration, stays. Do this once, when the user unlocks the wallet.
+
+> `registerIdentity` is part of a proposal to Tether, not of Tether's published WDK yet: it comes from forks of
+> Tether's packages ([wdk](https://github.com/gitrbtest/wdk/tree/feature/identity),
+> [wdk-wallet](https://github.com/gitrbtest/wdk-wallet/tree/feature/identity)), which the identity module depends on
+> until Tether accepts it. For example, in a wallet that already has Ethereum (new lines marked `// NEW`):
 
 ```js
 import WDK from '@tetherto/wdk';
 import WalletManagerEvm from '@tetherto/wdk-wallet-evm';                                                    // your existing chain
 import WalletManagerConcordium, { CONCORDIUM_TESTNET_CONFIG } from '@concordium/wdk-wallet-concordium';      // NEW
-import { ConcordiumIdentity, CONCORDIUM_TESTNET_IDENTITY_CONFIG } from '@concordium/wdk-identity-concordium';  // NEW
+import {                                                                                                // NEW
+  IdentityManagerConcordium, IdentityProtocolConcordium, CONCORDIUM_TESTNET_IDENTITY_CONFIG,
+} from '@concordium/wdk-identity-concordium';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';                          // NEW
 
 const seedPhrase = await loadSeedPhrase();
 
-// The chains, through WDK: Concordium is registered like any other chain
-const wdk = new WDK(seedPhrase)
-  .registerWallet('ethereum', WalletManagerEvm, { /* your existing config */ })
-  .registerWallet('concordium', WalletManagerConcordium, { ...CONCORDIUM_TESTNET_CONFIG });           // NEW
-
-// The identity package, next to WDK (not through it), with the same seed phrase (steps 2 and 3 above)  // NEW
+// The identity module's configuration (step 2 above)                                                // NEW
 const identityProviders = await (await fetch('https://wallet-proxy.testnet.concordium.com/v2/ip_info')).json();
 const node = new ConcordiumGRPCNodeClient('grpc.testnet.concordium.com', 20000, credentials.createSsl());
 const config = { ...CONCORDIUM_TESTNET_IDENTITY_CONFIG, identityProviders, node };
-const identity = new ConcordiumIdentity(seedPhrase, config);
+
+// The chains, through WDK: Concordium is registered like any other chain, and its identity module next to it
+const wdk = new WDK(seedPhrase)
+  .registerWallet('ethereum', WalletManagerEvm, { /* your existing config */ })
+  .registerWallet('concordium', WalletManagerConcordium, { ...CONCORDIUM_TESTNET_CONFIG })             // NEW
+  .registerIdentity('concordium', IdentityManagerConcordium, config)                                   // NEW
+  .registerIdentityProtocol('concordium', 'concordium-id', IdentityProtocolConcordium);                // NEW
+
+const identity = wdk.getIdentity('concordium');   // the IdentityManagerConcordium WDK created           // NEW
 ```
 
 From here on, the work is split:
 
 - **`identity`** is for what only Concordium has: verifying, keeping the identity, creating accounts, proofs
-  (chapters 3 to 7). It is the same with or without WDK.
+  (chapters 3 to 7). It is the same object with or without WDK. Through WDK, an account can also prove from itself:
+  `account.getIdentityProtocol('concordium-id').prove(question)` (chapter 7).
 - **`wdk`** is for what every chain has: accounts, balances, sending. WDK creates the `WalletManagerConcordium` from
   its own copy of the seed phrase and keeps it under the name `'concordium'`: one per `WDK` object (registering the
   same name twice is an error). Where this guide uses `wallet`:
@@ -176,7 +188,7 @@ From here on, the work is split:
 ### Dispose when done
 
 When the user locks the wallet or you no longer need them, call `identity.dispose()` and `wallet.dispose()`
-(or `wdk.dispose()` if you use WDK). `identity.dispose()` zeroes the identity package's copy of the seed and the
+(or `wdk.dispose()` if you use WDK: it disposes both). `identity.dispose()` zeroes the identity package's copy of the seed and the
 identities it holds; `wallet.dispose()` zeroes the wallet module's copy of the seed and releases its accounts.
 JavaScript cannot guarantee every copy in memory is wiped, so keep these objects only as long as needed, and create
 them again when the user unlocks the wallet.
@@ -190,52 +202,49 @@ More: the [identity configuration](../identity/README.md#configuration), the
 WALLET                                   IDENTITY PROVIDER
 ──────                                   ─────────────────
 1. the user picks a provider
-2. createIdentityRequest ──── link ────► 3. the user verifies on the provider's page (documents, selfie)
-5. retrieveIdentity     ◄─── return ──── 4. the browser comes back to your return address
+2. startVerification    ──── link ────► 3. the user verifies on the provider's page (documents, selfie)
+5. completeVerification ◄─── return ──── 4. the browser comes back to your return address
    checks it is this seed's identity, and keeps it in memory
 ```
 
 **1. Show the providers, and let the user pick one.**
 
 ```js
-import { IdentityProviders } from '@concordium/wdk-identity-concordium';
-
-const providers = (await new IdentityProviders(identityProviders).list())
-  .filter((p) => p.kind === 'person' && p.issuanceStart);   // providers for people, that publish a verification page
-// → [{ index: 0, name: 'Concordium testnet IP', kind: 'person', issuanceStart: 'https://…', … }, …]
+const providers = (await identity.getProviders())   // checked against the chain; each has a verification page
+  .filter((p) => p.kind === 'person');              // providers for people (not companies)
+// → [{ id: '0', name: 'Concordium testnet IP', kind: 'person' }, …]
 ```
 
-Each provider has an `index`, its number on the network: the wallet uses it in every call. On testnet, use
-**Concordium's test provider (index 0)** while developing: it shows a form with made-up details instead of asking for
-real documents. The other providers ask for real documents, even on testnet.
+Each provider has an `id`, its number on the network (as text): pass the chosen one to `startVerification`. On testnet, use
+**Concordium's test provider (index 0)** while developing: its form takes made-up test details instead of
+real documents: press **Fill random test values** (or type your own), then **Create test identity**. The form starts
+empty, and an identity created with empty fields cannot prove anything about the person. The other providers ask for real documents, even on testnet.
 
 **2. Build the request, and open the provider's page.**
 
 ```js
-const providerIndex = 0;                                                   // the user's choice
-const identityIndex = await identity.nextIdentityIndex({ providerIndex }); // the next free number: 0 for a new user
-const { issuanceUrl } = await identity.createIdentityRequest({
-  providerIndex,
-  identityIndex,
-  redirectUri: 'https://wallet.example/identity/return',   // your return address (see the table below)
+const { url, identity: reference } = await identity.startVerification({
+  provider: '0',                                          // the user's choice: a provider's id, from getProviders()
+  returnUrl: 'https://wallet.example/identity/return',   // your return address (see the table below)
 });
+// reference: { providerIndex: 0, identityIndex: 0 }: the next free identity number with this provider, 0 for a new user
 ```
 
-`identityIndex` numbers the user's identities with this provider (0, 1, 2 …). Save it with the provider index: you
-need both until the identity is collected, and for every later call about this identity.
+`reference` says which identity is being issued: the provider and the user's identity number with it (0, 1, 2 …).
+Save it: you need it until the identity is collected, and for every later call about this identity.
 
-Then open `issuanceUrl` for the user: in a phone app, in a web view (a browser view inside the app); in a web
+Then open `url` for the user: in a phone app, in a web view (a browser view inside the app); in a web
 wallet, in a new tab or the same one; on a desktop, in the system browser. Nothing is sent to the provider until it is
 opened, and nothing is written to the chain.
 
 **3–4. The user verifies, and the provider sends the browser back.** When the user finishes, the provider sends the
-browser to your `redirectUri`, with its reply added after a `#`, for example
+browser to your `returnUrl`, with its reply added after a `#`, for example
 `https://wallet.example/identity/return#code_uri=…`. Browsers never send the part after `#` to any server, so your
 wallet must read the full address where the browser arrives. How, by kind of wallet:
 
-| Your wallet | `redirectUri` | How it reads the full address |
+| Your wallet | `returnUrl` | How it reads the full address |
 | --- | --- | --- |
-| a phone app | the app's own address, e.g. `mywallet://identity/return` | the web view reports each address it is sent to: when it is your `redirectUri`, take that address and close the web view |
+| a phone app | the app's own address, e.g. `mywallet://identity/return` | the web view reports each address it is sent to: when it is your `returnUrl`, take that address and close the web view |
 | a web wallet, or a wallet run on your server | a page of your own, e.g. `https://wallet.example/identity/return` | a script on that page reads `location.href` (and, for a wallet run on your server, sends it to your server) |
 | a browser extension | the address `chrome.identity.getRedirectURL()` gives you | open the page with `chrome.identity.launchWebAuthFlow`: it returns the full address |
 | a desktop app | from the built-in listener | `listenForIdentityCallback()` from `@concordium/wdk-identity-concordium/node` starts a small web server inside your app, reachable only from the user's own computer (`127.0.0.1`), and gives you the address it receives |
@@ -243,51 +252,51 @@ wallet must read the full address where the browser arrives. How, by kind of wal
 **5. Collect the identity.**
 
 ```js
-const summary = await identity.retrieveIdentity(callbackUrl);   // callbackUrl: the full address, including the '#' part
-// → { providerIndex: 0, identityIndex: 0, createdAt: '202611', validTo: '202711', maxAccounts: 200 }
+const summary = await identity.completeVerification(reference, callbackUrl);   // callbackUrl: the full address, '#' part included
+// → { identity: { providerIndex: 0, identityIndex: 0 }, provider: '0',
+//     createdAt: 2026-11-01T00:00:00.000Z, validTo: 2027-11-30T23:59:59.999Z, maxAccounts: 200 }
 ```
 
-`retrieveIdentity` does three things:
+`completeVerification` does three things:
 
 - **It waits** until the provider has issued the identity: it asks the provider every 3 seconds, and gives up after
   15 minutes by default. A provider whose staff check documents by hand can take longer; set your own limit with
-  `{ timeoutMs }`, for example `retrieveIdentity(callbackUrl, { timeoutMs: 30 * 60 * 1000 })` for 30 minutes. If time
-  runs out, it throws `IdentityIssuanceError` with reason `'timeout'`; the provider may still be working on it, so
+  `{ timeoutMs }`, for example `completeVerification(reference, callbackUrl, { timeoutMs: 30 * 60 * 1000 })` for 30
+  minutes. If time runs out, it throws `IdentityIssuanceError` with `concordiumReason` `'timeout'`; the provider may still be working on it, so
   you can wait again later (see "If the app may be closed while it waits", below).
 - **It checks** the identity was issued to this seed phrase, and that it is genuine (its provider's signature fits it
   exactly as it is); if not, it refuses it. This takes about a second.
-- **It holds** the identity in the `identity` object, in memory.
+- **It holds** the identity in the identity manager, in memory.
 
 To wait longer, or check more or less often, pass your own values (both in milliseconds):
 
 ```js
-const summary = await identity.retrieveIdentity(callbackUrl, {
+const summary = await identity.completeVerification(reference, callbackUrl, {
   timeoutMs: 30 * 60 * 1000,   // give up after 30 minutes (default: 15 minutes)
   intervalMs: 5000,            // ask the provider every 5 seconds (default: every 3 seconds)
 });
 ```
 
-**Only a summary comes back:** which identity it is (`providerIndex`, `identityIndex`), when it was issued and when it
-expires (`createdAt`, `validTo`, as year and month: `'202711'` = November 2027), and how many accounts it can have
-(`maxAccounts`). The person's verified details (name, date of birth, nationality, ID document number…) are never
+**Only a summary comes back:** which identity it is (`identity`: the reference), when it was issued and when it
+expires (`createdAt`, `validTo`, as dates: the start of the month it was issued, the end of its last valid month), and
+how many accounts it can have (`maxAccounts`). The person's verified details (name, date of birth, nationality, ID document number…) are never
 returned to your code. The package uses them only when you export the identity (as plain text, for your secure storage: chapter 4), when you create
 an account (none go on chain unless you name them, chapter 5), and when the user agrees to answer a website's question
 (only what it asks is proven or shown, chapter 7). This keeps them out of your logs and screens by accident.
 
 Next, keep the identity (chapter 4).
 
-**If the app may be closed while it waits** (verification can take a while), save the provider's reply before
-waiting, and continue after a restart:
+**If the app may be closed while it waits** (verification can take a while), save the provider's reply with the
+reference before waiting, and continue after a restart:
 
 ```js
-// Before waiting: read the reply (no network call) and save it in your app's own storage.
-const { codeUri } = identity.parseIdentityCallback(callbackUrl);
-await appStorage.set('pendingIdentity', { codeUri, providerIndex, identityIndex });   // appStorage: your app's settings store
+// Before waiting: save the reply and the reference in your app's own storage (no network call).
+await appStorage.set('pendingIdentity', { reference, reply: callbackUrl });   // appStorage: your app's settings store
 
-// After a restart: a new ConcordiumIdentity from the same seed phrase continues where it was.
+// After a restart: a new IdentityManagerConcordium from the same seed phrase continues where it was.
 const pending = await appStorage.get('pendingIdentity');
-const resumed = new ConcordiumIdentity(seedPhrase, config);
-await resumed.waitForIdentity(pending.codeUri, { providerIndex: pending.providerIndex, identityIndex: pending.identityIndex });
+const resumed = new IdentityManagerConcordium(seedPhrase, config);
+await resumed.completeVerification(pending.reference, pending.reply);
 ```
 
 **Keep the saved reply private, like the identity itself.** The `code_uri` is an address where the provider serves the
@@ -341,8 +350,7 @@ The exact format, with a worked example: [`identity/docs/storage-format.md`](../
 ## 5. Create accounts
 
 ```js
-const credNumber = await identity.nextCredNumber({ providerIndex, identityIndex });   // the next account: 0 at first
-const { address, path, created } = await identity.createAccount({ providerIndex, identityIndex, credNumber });
+const { address, path, created } = await identity.createAccount({ providerIndex, identityIndex });   // the next account: 0 at first
 // address: the new account's address; path: e.g. '0/0/0'; created: false if it already existed
 
 const account = await wallet.getAccountByPath(path);   // the account, in the wallet module
@@ -360,12 +368,13 @@ await account.getBalance();                            // in microCCD; a new acc
   signature is checked with its published key.
 - **Free.** Creating an account costs nothing on Concordium. `createAccount` returns once the account is final, so the
   address can be used straight away.
-- **Several accounts per identity:** `credNumber` 0, 1, 2 …, up to the identity's `maxAccounts` (in its summary).
-  Create them in order: recovery (chapter 6) finds them by counting.
+- **Several accounts per identity:** 0, 1, 2 …, up to the identity's `maxAccounts` (in its summary).
+  `createAccount` takes the next free number unless you give one (`{ index }`), so they are created in order:
+  recovery (chapter 6) finds them by counting.
 - **Safe to repeat.** If the account already exists (for example the app crashed after creating it), it is returned
   with `created: false` and nothing is sent.
 - **Private by default.** Nothing about the user is shown on the account. To show a detail publicly, name it:
-  `createAccount({ …, revealAttributes: ['countryOfResidence'] })`.
+  `createAccount(identity, { revealAttributes: ['countryOfResidence'] })`.
 
 From here the account works like any WDK account: `account.sendTransaction({ to, value })` sends CCD;
 `account.getTokenBalance(token)`, `account.quoteTransfer(...)` and `account.transfer({ token, recipient, amount })`
@@ -452,12 +461,14 @@ describeProofContext(question);   // → { website: 'shop.example', purpose: 'ag
 
 // 2. Answer. The package first checks that the question's anchor on chain records exactly this question.
 //    answerFrom 'identity' (or 'identity or account'): from the identity itself, no account named.
-const answer = await identity.prove({ providerIndex, identityIndex, request: question });
+const answer = await identity.prove({ providerIndex, identityIndex }, question);
 
 //    answerFrom 'account' (or 'identity or account'): find an account that can truly answer, and answer from it.
-const accounts = await identity.accountsThatCanAnswer({ providerIndex, identityIndex, request: question });
+const accounts = await identity.accountsThatCanAnswer({ providerIndex, identityIndex }, question);
 if (accounts.length === 0) { /* this identity cannot answer truthfully: tell the user, and decline */ }
-const fromAccount = await identity.prove({ providerIndex, identityIndex, request: question, credNumber: accounts[0].credNumber });
+const fromAccount = await identity.prove({ providerIndex, identityIndex }, question, { credNumber: accounts[0].credNumber });
+//    with WDK, the same from the account itself: (await wdk.getAccountByPath('concordium', accounts[0].path))
+//      .getIdentityProtocol('concordium-id').prove(question)
 
 // send back: JSON.stringify(answer)
 ```
@@ -554,8 +565,8 @@ mainnet provider 3) and made with **the same calls** as a person's identity (cha
 differs. To offer "verify your company" next to "verify yourself", list the company providers:
 
 ```js
-const companyProviders = (await new IdentityProviders(identityProviders).list()).filter((p) => p.kind === 'company');
-// → [{ index: 4, name: 'Global FinReg Testnet', display: 'Global FinReg (Business ID)', kind: 'company', … }]
+const companyProviders = (await identity.getProviders()).filter((p) => p.kind === 'company');
+// → [{ id: '4', name: 'Global FinReg (Business ID)', kind: 'company', … }]
 ```
 
 They are in the `/v2/ip_info` list used in chapter 2 (the older `/v1/ip_info` list leaves them out).
@@ -570,16 +581,19 @@ company with its documents. So it can be tried up to Global FinReg's company pag
 
 ## 10. Errors in one place
 
-Every error the packages throw has a name, and most have a `reason`: a short code your wallet can act on. Its
-`message` is plain English, safe to log and to show to the user (it never contains a seed phrase or a key).
+Every error the packages throw has a name, and most have a `reason`: a short code your wallet can act on. The
+identity module's errors are WDK's `IdentityError`: their `reason` is WDK's, the same for every chain (e.g.
+`IDENTITY_EXPIRED`), and their `concordiumReason` says more precisely what happened on Concordium (e.g.
+`'identity-expired'`). Its `message` is plain English, safe to log and to show to the user (it never contains a
+seed phrase or a key).
 
 ```js
 import { AccountCreationError } from '@concordium/wdk-identity-concordium';
 
 try {
-  await identity.createAccount({ providerIndex, identityIndex, credNumber });
+  await identity.createAccount({ providerIndex, identityIndex });
 } catch (e) {
-  if (e instanceof AccountCreationError && e.reason === 'identity-expired') {
+  if (e instanceof AccountCreationError && e.concordiumReason === 'identity-expired') {
     // tell the user their identity has expired, and offer to verify again
   } else {
     throw e;
@@ -587,9 +601,9 @@ try {
 }
 ```
 
-**Identity package**
+**Identity module** (`concordiumReason`; WDK's `reason` is in [the module's README](../identity/README.md#handling-errors))
 
-| Error | `reason` | What to tell the user / do |
+| Error | `concordiumReason` | What to tell the user / do |
 | --- | --- | --- |
 | `IdentityProviderError` | — | the provider is not in the list, or does not publish the page needed: offer another provider; or its keys in the list differ from the chain's record: fetch the list again from a source you trust |
 | `IdentityIssuanceError` | `provider-error`, `rejected` | the provider did not issue the identity: show its message; start a new request |
