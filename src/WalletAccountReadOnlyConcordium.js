@@ -1,4 +1,4 @@
-import { WalletAccountReadOnly, NotImplementedError } from '@tetherto/wdk-wallet'
+import { WalletAccountReadOnly, NotImplementedError, WdkError } from '@tetherto/wdk-wallet'
 import * as sdk from '@concordium/web-sdk'
 import * as plt from '@concordium/web-sdk/plt'
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs'
@@ -45,7 +45,7 @@ import { parseConfig } from './config.js'
 /**
  * The error a Concordium account is reported with when it does not exist on chain yet.
  */
-export class AccountNotCreatedError extends Error {
+export class AccountNotCreatedError extends WdkError {
   /**
    * Creates a new account-not-created error.
    *
@@ -82,7 +82,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @param {Partial<WalletManagerConcordiumConfig>} [config] - The wallet configuration, e.g. CONCORDIUM_TESTNET_CONFIG;
    *   needed when no connection is shared.
    * @param {SharedNodeConnection} [connection] - A node connection to share, as a full account does.
-   * @throws {Error} If no connection is shared and the configuration is missing or not valid.
+   * @throws {ValueError} If no connection is shared and the configuration is missing or not valid.
    */
   constructor (address, config = {}, { getClient, fetch: fetchFn = (url, options) => fetch(url, options) } = {}) {
     super(address, config)
@@ -241,8 +241,8 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @param {TransferOptions} options - The transfer's options: the token (as `getTokenBalance` takes it), the recipient's
    *   Base58 address and the amount in the token's base units.
    * @returns {Promise<Omit<TransferResult, 'hash'>>} The transfer's fee, in microCCD.
-   * @throws {Error} If a PLT's decimals cannot be determined.
-   * @throws {Error} If the CIS-2 dry run fails (the message has the contract's reason).
+   * @throws {WdkError} If a PLT's decimals cannot be determined.
+   * @throws {WdkError} If the CIS-2 dry run fails (the message has the contract's reason).
    * @throws {Error} If the token identifier or the recipient cannot be read, or the node cannot be asked.
    */
   async quoteTransfer ({ token, recipient, amount }) {
@@ -291,7 +291,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     const client = await this._getClient()
     const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol))
     const decimals = tokenDecimals(tok)
-    if (decimals == null) throw new Error('quoteTransfer: could not determine PLT decimals.')
+    if (decimals == null) throw new WdkError('quoteTransfer: could not determine PLT decimals.')
     const amt = plt.TokenAmount.create(amount, decimals)
     const op = { transfer: { recipient: plt.CborAccountAddress.fromAccountAddress(s.AccountAddress.fromBase58(recipient)), amount: amt } }
     const payload = plt.createTokenUpdatePayload(plt.TokenId.fromString(ref.symbol), op)
@@ -333,7 +333,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     // transaction cost (header + signature + payload size) that is also charged.
     const dry = await contract.dryRun.transfer(from, transfer)
     if (dry?.tag && dry.tag !== 'success') {
-      throw new Error('CIS-2 quote dry-run failed: ' + (dry?.reason?.tag ?? 'see node'))
+      throw new WdkError('CIS-2 quote dry-run failed: ' + (dry?.reason?.tag ?? 'see node'))
     }
     const cp = await client.getBlockChainParameters()
 

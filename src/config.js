@@ -1,3 +1,5 @@
+import { ValueError } from '@tetherto/wdk-wallet'
+
 /** @typedef {import('@tetherto/wdk-wallet').WalletConfig} WalletConfig */
 
 /**
@@ -58,7 +60,7 @@ export const CONCORDIUM_TESTNET_CONFIG = {
  * @param {unknown} value - The configured value.
  * @param {string} field - The configuration field's name, for the error message.
  * @returns {URL} The URL.
- * @throws {Error} If the value is not an absolute HTTP(S) URL (the message does not repeat the value).
+ * @throws {ValueError} If the value is not an absolute HTTP(S) URL (the message does not repeat the value).
  */
 function parseHttpUrl (value, field) {
   try {
@@ -68,7 +70,7 @@ function parseHttpUrl (value, field) {
     return url
   } catch {
     // Do not echo configuration URLs: they may contain credentials.
-    throw new Error(`config.${field} must be an absolute HTTP(S) URL.`)
+    throw new ValueError(`config.${field} must be an absolute HTTP(S) URL.`)
   }
 }
 
@@ -78,30 +80,30 @@ function parseHttpUrl (value, field) {
  *
  * @param {WalletManagerConcordiumConfig} config - The configuration to check.
  * @returns {WalletManagerConcordiumConfig & ParsedConcordiumConfig} The configuration, with what was worked out.
- * @throws {Error} If the configuration is missing, or not an object.
- * @throws {Error} If it uses the old fields `network` or `endpoint`.
- * @throws {Error} If `useMainnetKeyDerivation` is not a boolean.
- * @throws {Error} If `grpcUrl` is not an absolute HTTP(S) URL, has credentials, a path, a query or a fragment, or a port
+ * @throws {ValueError} If the configuration is missing, or not an object.
+ * @throws {ValueError} If it uses the old fields `network` or `endpoint`.
+ * @throws {ValueError} If `useMainnetKeyDerivation` is not a boolean.
+ * @throws {ValueError} If `grpcUrl` is not an absolute HTTP(S) URL, has credentials, a path, a query or a fragment, or a port
  *   outside 1–65535.
  */
 export function parseConfig (config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    throw new Error('A configuration with useMainnetKeyDerivation and grpcUrl is required.')
+    throw new ValueError('A configuration with useMainnetKeyDerivation and grpcUrl is required.')
   }
   if ('network' in config || 'endpoint' in config) {
-    throw new Error('config.network and config.endpoint are no longer supported. Use useMainnetKeyDerivation and grpcUrl.')
+    throw new ValueError('config.network and config.endpoint are no longer supported. Use useMainnetKeyDerivation and grpcUrl.')
   }
   if (typeof config.useMainnetKeyDerivation !== 'boolean') {
-    throw new Error('config.useMainnetKeyDerivation is required and must be a boolean.')
+    throw new ValueError('config.useMainnetKeyDerivation is required and must be a boolean.')
   }
   const grpc = parseHttpUrl(config.grpcUrl, 'grpcUrl')
   if (grpc.username || grpc.password || grpc.href.includes('?') || grpc.href.includes('#') || grpc.pathname !== '/') {
-    throw new Error('config.grpcUrl must not contain credentials, query parameters, fragments, or a non-root path.')
+    throw new ValueError('config.grpcUrl must not contain credentials, query parameters, fragments, or a non-root path.')
   }
   const secure = grpc.protocol === 'https:'
   const port = Number(grpc.port || (secure ? 443 : 80))
   if (port < 1 || port > 65535) {
-    throw new Error('config.grpcUrl port must be between 1 and 65535.')
+    throw new ValueError('config.grpcUrl port must be between 1 and 65535.')
   }
   return {
     ...config,

@@ -335,6 +335,12 @@ with `error.address` set. Submission methods throw
 its `hash` and `rejectReason` identify the failure. A rejected transaction can
 still incur a fee.
 
+The errors the module throws itself are WDK errors (`WdkError` and its subclasses from `@tetherto/wdk-wallet`): invalid
+input (configuration, identity numbers, account paths) is a `ValueError`; an account without a node connection, a
+`ProviderRequiredError`; a disposed manager or account, a `DisposalError`; `AccountNotCreatedError` and
+`TransactionRejectedError` extend `WdkError`. One exception: if a sent transaction's outcome cannot be read, a plain
+`Error` is thrown, its message with the hash. Errors from the node or from Concordium's SDK come through as they are.
+
 ## Security
 
 - Keep seeds and private keys out of source control, logs, errors, and telemetry.

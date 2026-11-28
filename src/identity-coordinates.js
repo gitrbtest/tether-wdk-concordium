@@ -1,3 +1,5 @@
+import { ValueError } from '@tetherto/wdk-wallet'
+
 // The ranges Concordium's key derivation supports. Outside them, Concordium's SDK does not refuse every number: it
 // silently reduces some (an account number of 9999 gives account 15's address, but not its signing key), so they
 // are checked here first.
@@ -22,15 +24,15 @@ export const MAX_CRED_NUMBER = 255
  *
  * @param {number} providerIndex - The identity provider's number.
  * @param {number} identityIndex - The identity's number with that provider.
- * @throws {Error} If either is not a whole number from 0 to MAX_IDENTITY_COORDINATE.
+ * @throws {ValueError} If either is not a whole number from 0 to MAX_IDENTITY_COORDINATE.
  */
 export function validateIdentityCoordinates (providerIndex, identityIndex) {
   for (const [name, value] of Object.entries({ providerIndex, identityIndex })) {
     if (!Number.isSafeInteger(value) || value < 0) {
-      throw new Error(`${name} is required and must be a non-negative safe integer.`)
+      throw new ValueError(`${name} is required and must be a non-negative safe integer.`)
     }
     if (value > MAX_IDENTITY_COORDINATE) {
-      throw new Error(`${name} must be at most ${MAX_IDENTITY_COORDINATE} (the largest Concordium's key derivation supports).`)
+      throw new ValueError(`${name} must be at most ${MAX_IDENTITY_COORDINATE} (the largest Concordium's key derivation supports).`)
     }
   }
 }
@@ -40,10 +42,10 @@ export function validateIdentityCoordinates (providerIndex, identityIndex) {
  *
  * @param {number} credNumber - The account number.
  * @param {string} [name] - What to call the number in the error message (default: 'credNumber').
- * @throws {Error} If it is not a whole number from 0 to MAX_CRED_NUMBER.
+ * @throws {ValueError} If it is not a whole number from 0 to MAX_CRED_NUMBER.
  */
 export function validateCredNumber (credNumber, name = 'credNumber') {
   if (!Number.isSafeInteger(credNumber) || credNumber < 0 || credNumber > MAX_CRED_NUMBER) {
-    throw new Error(`${name} must be an integer from 0 to ${MAX_CRED_NUMBER} (Concordium's account numbers under an identity).`)
+    throw new ValueError(`${name} must be an integer from 0 to ${MAX_CRED_NUMBER} (Concordium's account numbers under an identity).`)
   }
 }

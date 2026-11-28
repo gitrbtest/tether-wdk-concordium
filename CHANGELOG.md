@@ -16,6 +16,7 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 
 ### Changed
 
+- Errors are WDK errors: invalid input (configuration, identity numbers, account paths) throws `ValueError` (was `Error`); an account without a node connection, `ProviderRequiredError`; a PLT without decimals or a failing CIS-2 dry run, `WdkError`; `AccountNotCreatedError` and `TransactionRejectedError` extend `WdkError` (were `Error`). Messages are unchanged, and every one is still an `Error`.
 - Declarations (`types/index.d.ts`) now use the types the code returns: `TransactionRequest`, `TransactionResult`, `TransferOptions` and `FeeQuote` are the base package's types (the same shapes as before); `signTransaction` returns a `SignedTransaction` (Concordium's SDK's `Transaction.Finalized`, was `unknown`); `SponsoredTransactionJSON` is the SDK's `Transaction.JSON` (was `Record<string, unknown>`); `keyPair` is the base package's `KeyPair`; `getTransactionReceipt` returns the SDK's `BlockItemStatus | null`; `TransactionRejectedError.rejectReason` is the SDK's `RejectReason | null`; the read-only account's constructor declares its optional third parameter, a shared node connection.
 
 ### Fixed

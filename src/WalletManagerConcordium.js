@@ -43,7 +43,7 @@ export default class WalletManagerConcordium extends WalletManager {
    * @param {WalletManagerConcordiumConfig} config - The wallet configuration, e.g. CONCORDIUM_TESTNET_CONFIG.
    * @throws {ValueError} If the seed phrase is not valid, or a seed is not 64 bytes long (the message does not repeat
    *   the seed).
-   * @throws {Error} If the configuration is missing or not valid (see `parseConfig`).
+   * @throws {ValueError} If the configuration is missing or not valid (see `parseConfig`).
    */
   constructor (seed, config) {
     // The base accepts raw seeds of 16 to 64 bytes, but Concordium's SDK needs exactly 64, and its error
@@ -124,7 +124,7 @@ export default class WalletManagerConcordium extends WalletManager {
    * @param {string} path - The account's path, 'provider/identity/account', in whole numbers with no leading zeros.
    * @param {Object} [_options] - Account options (not used: named signers are not supported).
    * @returns {Promise<WalletAccountConcordium>} The account.
-   * @throws {Error} If the path is not 'provider/identity/account', or a number is outside Concordium's ranges (an
+   * @throws {ValueError} If the path is not 'provider/identity/account', or a number is outside Concordium's ranges (an
    *   account number above 255; a provider or identity number above 2147483647).
    * @throws {AccountNotCreatedError} If no account exists on chain at that path.
    * @throws {DisposalError} If the wallet manager has been disposed.
@@ -136,18 +136,18 @@ export default class WalletManagerConcordium extends WalletManager {
     // no leading zeros and nothing extra — parseInt would accept sloppy input
     // like "1x" or " 1 ", which we reject here.
     if (!/^(0|[1-9]\d*)\/(0|[1-9]\d*)\/(0|[1-9]\d*)$/.test(value)) {
-      throw new Error(`Invalid Concordium path "${path}". Use "provider/identity/cred", e.g. "0/0/3".`)
+      throw new ValueError(`Invalid Concordium path "${path}". Use "provider/identity/cred", e.g. "0/0/3".`)
     }
     const [p, id, cred] = value.split('/').map(Number)
     if (![p, id, cred].every(Number.isSafeInteger)) {
-      throw new Error(`Concordium path "${path}" exceeds the supported integer range.`)
+      throw new ValueError(`Concordium path "${path}" exceeds the supported integer range.`)
     }
     // Within Concordium's ranges: outside them the SDK would silently reduce the number to another account's.
     try {
       validateIdentityCoordinates(p, id)
       validateCredNumber(cred, 'the account number (the last part)')
     } catch (e) {
-      throw new Error(`Concordium path "${path}": ${e.message}`)
+      throw new ValueError(`Concordium path "${path}": ${e.message}`, { cause: e })
     }
     const info = await this._lookupAccountInfo(p, id, cred)
     if (!info) throw new AccountNotCreatedError(undefined, { path: value })
@@ -190,7 +190,7 @@ export default class WalletManagerConcordium extends WalletManager {
    *
    * @param {RecoverAccountsForIdentityOptions} options - Which identity, and how far to look.
    * @returns {Promise<WalletAccountConcordium[]>} The accounts found, in account-number order.
-   * @throws {Error} If a provider, identity or account number is outside Concordium's ranges.
+   * @throws {ValueError} If a provider, identity or account number is outside Concordium's ranges.
    * @throws {DisposalError} If the wallet manager has been disposed.
    * @throws {Error} If the node cannot be asked.
    */

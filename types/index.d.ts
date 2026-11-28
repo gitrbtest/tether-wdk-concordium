@@ -16,6 +16,7 @@ import WalletManager, {
   TransferOptions,
   TransferResult,
   KeyPair,
+  WdkError,
 } from '@tetherto/wdk-wallet';
 import type {
   BlockItemStatus,
@@ -105,7 +106,7 @@ export interface BuildSponsorableTransferOptions {
 }
 
 /** The error an account is refused with when there is no account on chain at its address or path. */
-export class AccountNotCreatedError extends Error {
+export class AccountNotCreatedError extends WdkError {
   constructor(address?: string, options?: { path?: string });
   /** The Base58 address that has no account, when known. */
   address?: string;
@@ -117,7 +118,7 @@ export class AccountNotCreatedError extends Error {
  * The error a transaction is reported with when it was sent and finalized, but refused on chain (e.g. not enough
  * funds). The transaction was included in a block and its fee was paid.
  */
-export class TransactionRejectedError extends Error {
+export class TransactionRejectedError extends WdkError {
   constructor(hash: string, reason?: RejectReason);
   /** The finalized transaction's hash. */
   hash: string;
