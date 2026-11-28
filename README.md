@@ -24,6 +24,18 @@ Derive account keys, read balances, sign messages, transfer CCD and tokens, and 
   Deriving keys does not create an account; see [Account creation](#account-creation).
 - Sufficient CCD to pay transaction fees, or a funded sponsor for sponsored transfers.
 
+## Supported WDK versions
+
+| Package | Version | How it was tested |
+| --- | --- | --- |
+| `@tetherto/wdk-wallet` (WDK's base classes) | `^1.0.0-beta.26`, installed with this module | The unit tests run against 1.0.0-beta.26. |
+| `@tetherto/wdk` (WDK Core) | 1.0.0-beta.23 | The packed module registered with `registerWallet`, an account got with `getAccountByPath`, reads and quotes on testnet, then `dispose()`. |
+| Node.js | 18, 22 and 24 | The unit tests run on all three. |
+
+WDK Core accepts `@tetherto/wdk-wallet` `^1.0.0-beta.15`, so an app with Core and this module gets one copy of the
+base package (`npm ls @tetherto/wdk-wallet` shows it `deduped`). Two copies would make this module's errors fail
+`instanceof` checks against the app's.
+
 ## Installation
 
 ```bash
@@ -94,6 +106,22 @@ not have an on-chain account; in that case, `getAccountByPath` rejects.
 | --- | --- | --- |
 | `useMainnetKeyDerivation` | Yes | Boolean: `true` selects the SDK's Mainnet keys; `false` selects Testnet-compatible keys, including for other chains using that derivation scheme. |
 | `grpcUrl` | Yes | Absolute HTTP(S) URL for the gRPC node. HTTPS enables TLS; HTTP disables it. Ports default to 443/80 when omitted. |
+| `transactionMaxFee`, `transferMaxFee` | No | Accepted, but **not applied**: see [Fee caps](#fee-caps). |
+
+### Fee caps
+
+WDK's wallet configuration has two fee caps, `transactionMaxFee` and `transferMaxFee`. This module accepts them (its
+configuration extends WDK's), but does not apply them: no transaction or transfer is refused because of its fee. To
+limit fees, quote first and compare the quote with your limit before sending:
+
+```javascript
+const MAX_FEE = 10_000_000n // 10 CCD, in microCCD
+const { fee } = await account.quoteSendTransaction({ to: recipient, value: 1_000_000n })
+if (fee > MAX_FEE) throw new Error(`Fee ${fee} microCCD is above the limit`)
+await account.sendTransaction({ to: recipient, value: 1_000_000n })
+```
+
+The same works for tokens with `quoteTransfer` and `transfer`.
 
 `useMainnetKeyDerivation` controls keys only: it does not choose endpoints or
 verify the chain served by them. The same seed and coordinates produce different
@@ -199,6 +227,12 @@ if (metadata) console.log(metadata.name, metadata.symbol, metadata.decimals)
 
 `getCis2Metadata` returns `metadata: null` if the off-chain metadata document
 cannot be retrieved. `manager.listTokens()` lists PLT identifiers from the node.
+
+**`getCis2Metadata` contacts a server other than your node.** It reads the metadata URL that the token's contract
+publishes on chain, then fetches that URL. The token's issuer chooses it, so it can be any host, and that host sees
+the request (the app's IP address and the time). The URL is fetched as published, with no check of its host, and the
+document is not checked against a checksum the contract may publish. Everything else in this module contacts only
+the node in `grpcUrl`.
 
 ### Sign and verify messages
 

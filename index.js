@@ -11,7 +11,8 @@
  *     .registerWallet('concordium', WalletManagerConcordium, CONCORDIUM_TESTNET_CONFIG)
  *
  *   const account = await wdk.getAccountByPath('concordium', '0/0/0')
- *   console.log(await account.getAddress(), await account.getBalance())
+ *   const address = await account.getAddress()
+ *   const balance = await account.getBalance() // in microCCD
  */
 
 import WalletManagerConcordium from './src/WalletManagerConcordium.js'

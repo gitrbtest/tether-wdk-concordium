@@ -7,6 +7,7 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 ### Added
 
 - Package changelog, included in the npm distribution.
+- README sections: supported WDK versions; fee caps (`transactionMaxFee` and `transferMaxFee` are accepted but not applied, and how to compare a quote with a limit instead); `getCis2Metadata` contacts the host a token's contract names.
 - A Bare entry (`bare.js`, the `bare` export), as Tether's modules have, and its reproducer (`npm run test:bare`). It does not run on Bare yet: Concordium's SDK does not load there (see the README's "Bare" section).
 - `SECURITY.md` (how to report a vulnerability privately), `.env.example` (every variable the tests read) and `.editorconfig`, as Tether's module template has.
 - `WalletAccountReadOnlyConcordium`: a Concordium account that can only read (address, CCD and token balances, fee quotes, transaction receipts, CIS-2 metadata, signature checks) and holds no keys, as Tether's chain modules have (`WalletAccountReadOnlyEvm`). `WalletAccountConcordium` now extends it. Get one from a full account, or for any address: `new WalletAccountReadOnlyConcordium(address, CONCORDIUM_TESTNET_CONFIG)`.

@@ -90,11 +90,13 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 
 ## Documentation
 
-- [ ] **README: most sections, not all.** It has install steps, runnable examples, configuration, the supported
-  networks (mainnet and testnet presets) and operations, errors with what to do (`AccountNotCreatedError`,
-  `TransactionRejectedError`), fees (microCCD, quotes), limitations, Bare, security and support. Missing: a "supported
-  WDK versions" section, and **fee caps**: the configuration accepts Tether's `transactionMaxFee` and `transferMaxFee`
-  (its type extends `WalletConfig`), but the module does not apply them, and the README does not say so.
+- [x] **README: every section the guide lists.** Install steps, runnable examples, configuration, the supported
+  networks (mainnet and testnet presets) and operations, **supported WDK versions** (`@tetherto/wdk-wallet`
+  `^1.0.0-beta.26`, WDK Core 1.0.0-beta.23 as tested, Node 18, 22 and 24), errors with what to do
+  (`AccountNotCreatedError`, `TransactionRejectedError`), fees (microCCD, quotes), **fee caps** (the configuration
+  accepts Tether's `transactionMaxFee` and `transferMaxFee`, as its type extends `WalletConfig`, but neither this
+  module nor the base package reads them; the README says so and shows how to compare a quote with a limit; the
+  example's quotes were run on testnet), limitations, Bare, security and support.
 - [x] **`CHANGELOG.md`** records the changes (0.1.0, and Unreleased).
 - [x] **`SECURITY.md`** says how to report a vulnerability privately (GitHub's private vulnerability reporting; it must
   be switched on in the repository's settings).
@@ -113,12 +115,12 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 | M4 Never lose a transaction | partly | A rejected outcome is `TransactionRejectedError`, with the hash and the reject reason; a success returns the hash. But if waiting for finalization fails (the node cannot be asked, or a timeout), the SDK's error comes through without the hash, although the transaction was already sent: the caller cannot follow it up. Tether's rule: keep a failed submission distinct from an unknown outcome, with the transaction's identifier |
 | M5 Add, don't redefine | pass (on this branch) | `toReadOnlyAccount()` now returns a read-only account (0.1.0 returned the full account, which can sign). `getAccount(index)` and `getFeeRates()` throw `NotImplementedError` (Concordium's paths need three numbers; fees are quoted per transaction), as the README says |
 | M6 Export what callers need | pass | `index.js` and `types/`: the manager, both account classes, the presets, the errors, the module's types and the base package's types its API uses |
-| M7 Secrets and logs to the host | pass, one note | No console output (the only `console` is in a usage example in `index.js`'s comment). The module contacts the configured node, and `getCis2Metadata` fetches the metadata URL a token's contract publishes (any host); the README mentions the "off-chain metadata document" but could say plainly that this contacts that host |
+| M7 Secrets and logs to the host | pass | Tether's check, `grep -rnE "console\.[a-z]+\(" src index.js bare.js`, finds nothing (a usage example in `index.js`'s comment had a `console.log`; reworded). Network requests disclosed in the README: the module contacts only the node in `grpcUrl`, except `getCis2Metadata`, which fetches the metadata URL a token's contract publishes (any host, as published; the document is not checked against a checksum); no telemetry |
 
 ## Not done on this branch (left to the maintainers)
 
 - Kebab-case file names (Tether's template uses `wallet-manager-<chain>.js`): a rename touches every import and is the
   change most likely to collide with other work, so it is left for the maintainers to decide.
 - The open items above: WDK errors (M3), keeping the hash when the wait for
-  finalization fails (M4), the README's supported WDK versions, fee caps and the metadata fetch, and Bare
-  (Concordium's SDK).
+  finalization fails (M4), and Bare (Concordium's SDK). Applying the fee caps (refusing a transaction whose fee is
+  above `transactionMaxFee` or `transferMaxFee`) would be new behaviour: the README says they are not applied.
