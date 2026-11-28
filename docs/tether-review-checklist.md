@@ -37,9 +37,19 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
   got with `getAccountByPath`, its address, CCD, PLT and CIS-2 balances, CCD and PLT fee quotes, its read-only account
   (same address and balance, no keys), a read-only account made on its own, and `wdk.dispose()`. Reads and quotes
   only: see the next item for writes.
-- [ ] **Live tests: reads on testnet, done; a complete write per flow kind: not run on this branch.**
-  `npm run test:integration`: 10 pass, 5 need `WRITE=1` (CCD transfer, PLT and CIS-2 transfers, sponsored submission,
-  a rejected transfer), which spend testnet funds. Mainnet: not tested (no mainnet account).
+- [x] **Live tests: reads and quotes on testnet, and a complete write per flow kind.** `WRITE=1 npm run
+  test:integration`, 28 Nov 2026, 15 of 15 pass, on testnet (transactions read back from the chain):
+  - CCD transfer: `5f3e443e89abd5c58839f831089c8094cba51897db1ec781e40379b9a2f617c5`
+  - PLT transfer (TN), quote equal to the fee charged: `92453a032e7c25737bb4b494f534848e4e47fe3923db07d18f56ad0a392abee5`
+  - CIS-2 transfer, quote equal to the fee charged: `cf12367ff0b46a4207f838f6b885b05cadb34e96764058ce45029d53a16a8c86`
+  - sponsored PLT transfer (the sender paid nothing, the sponsor the fee):
+    `bc3feb50e25c4665e1bc7351cb30e0b3404b22e14e4991e09b0c6607ba980e5f`
+  - a sponsored transfer of a token not held, refused on chain and reported as `TransactionRejectedError`:
+    `705aab38590921e7f976973f9e6a83484a2b8f3477ec912d0c2c3fdcf0c90ee3`
+
+  A first run failed once with "Duplicate nonce": Node runs test files in parallel, and two files send from the same
+  test account at the same moment. The live test files now run one after another (`--test-concurrency=1`).
+  Mainnet: not tested (no mainnet account).
 - [ ] **The same flow from the packed Bare entry: fails, no waiver.** `npm run test:bare` stops at step 1, loading the
   module, inside Concordium's SDK: `@concordium/web-sdk` 12.0.2 imports `RpcError` by name from
   `@protobuf-ts/runtime-rpc`, which ships only CommonJS, and Bare gives no named exports from CommonJS. After that, the
@@ -83,4 +93,4 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
   change most likely to collide with other work, so it is left for the maintainers to decide.
 - The open items above: WDK errors (M3), keeping the hash when the wait for
   finalization fails (M4), the README's supported WDK versions, fee caps and the metadata fetch, the review skills,
-  the writes per flow kind, and Bare (Concordium's SDK).
+  and Bare (Concordium's SDK).

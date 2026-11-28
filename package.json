@@ -31,8 +31,8 @@
     "example:token": "node examples/example-token.mjs",
     "example:sponsored": "node examples/example-sponsored.mjs",
     "test": "node --test test/unit/*.test.mjs",
-    "test:integration": "node --test test/integration/*.test.mjs",
-    "test:all": "node --test test/unit/*.test.mjs test/integration/*.test.mjs",
+    "test:integration": "node --test --test-concurrency=1 test/integration/*.test.mjs",
+    "test:all": "node --test --test-concurrency=1 test/unit/*.test.mjs test/integration/*.test.mjs",
     "test:bare": "node node_modules/bare-runtime/bin/bare test/bare/bare-runtime.test.mjs",
     "lint": "standard",
     "lint:fix": "standard --fix"

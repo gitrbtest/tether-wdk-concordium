@@ -360,6 +360,9 @@ npm run test:integration           # Reads, quotes, and signing; no submission
 WRITE=1 npm run test:integration   # Also submits transactions and spends testnet funds
 ```
 
+The live test files run one after another (`--test-concurrency=1`, Node.js 18.19 or later): they send from the same
+test account, and transactions sent from one account at the same time would collide on its nonce.
+
 Write tests cover transfers, sponsored submission, and rejection handling, with
 fee comparisons for PLT and CIS-2 transfers. They require a funded account holding
 the configured tokens. Live integration tests are not run in CI.
