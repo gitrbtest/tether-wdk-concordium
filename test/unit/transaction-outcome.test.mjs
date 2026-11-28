@@ -48,10 +48,11 @@ test('a transfer refused on chain throws TransactionRejectedError, with the hash
   const { account, dispose } = await accountWithOutcome(finalized(sdk.TransactionKindString.Failed, { rejectReason }))
   try {
     await assert.rejects(account.sendTransaction({ to: RECIPIENT, value: 10n ** 15n }), (e) => {
-      assert.ok(e instanceof TransactionRejectedError, `TransactionRejectedError, not ${e?.name}`)
+      assert.equal(e.constructor, TransactionRejectedError)
+      assert.equal(e.name, 'TransactionRejectedError')
       assert.equal(e.hash, HASH)
-      assert.equal(e.rejectReason.tag, sdk.RejectReasonTag.AmountTooLarge)
-      assert.match(e.message, /finalized but was rejected \(AmountTooLarge\)/)
+      assert.deepEqual(e.rejectReason, { tag: sdk.RejectReasonTag.AmountTooLarge })
+      assert.equal(e.message, `Transaction ${HASH} finalized but was rejected (AmountTooLarge).`)
       return true
     })
   } finally {

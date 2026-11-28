@@ -13,7 +13,9 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
   (`wdk-wallet-<chain>` under the publisher's scope), published as 0.1.0.
 - [x] **`npm run lint` passes** (`standard`, as Tether's modules use; `bare.js` is left out because standard's parser
   does not read its import attributes), and **the declarations in `types/` match the code**: hand-written, and
-  `npx tsc --noEmit types/index.d.ts` passes; a TypeScript app using the read-only account type-checks.
+  `npx tsc --noEmit --strict types/index.d.ts` passes (with the libraries' declarations checked too); a TypeScript app
+  using the manager, both account classes, the errors and every exported type type-checks, under the names 0.1.0
+  exported and the new ones.
 - [ ] **Every direct dependency is used: one is not.** `@concordium/web-sdk`, `@tetherto/wdk-wallet` (src) and
   `bare-node-runtime` (bare.js) are used. `@grpc/grpc-js` (1.14.0) is not imported by the module: Concordium's SDK
   already depends on it (`^1.14.0`), so the direct dependency only pins its version. Kept here; whether to remove it
@@ -25,13 +27,14 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 
 ## Behavior
 
-- [x] **`npm test` passes: 83 tests, none `todo`; every public method has a test, and every error the package
-  throws is reached by one.** Methods: `listTokens`, `sign`, `verify` (real Ed25519 signatures, against the account's
-  key and another key), `signTransaction` (signed with the account's key, checked with Concordium's SDK, nothing
+- [x] **`npm test` passes: 86 tests, none `todo`, on Node 18, 22 and 24; every public method has a test, and every
+  error the package throws is reached by one.** Methods: `listTokens`, `sign` (the account's exact Ed25519
+  signatures), `verify` (given those signatures: accepted against the account's key, refused for another message or
+  key), `signTransaction` (signed with the account's key, checked with Concordium's SDK, nothing
   sent) and `getTransactionReceipt` gained tests. Errors: `TransactionRejectedError` (a transfer refused on chain),
   the old configuration names, an account without a node connection, a PLT without decimals (quote and transfer), a
   CIS-2 dry run that fails (transfer and quote) gained tests; `node --test --experimental-test-coverage` shows every
-  `throw` line in `src/` run by a unit test (lines 87 %). The send and sponsored paths are run by the live tests.
+  `throw` line in `src/` run by a unit test (lines 93 %, branches 90 %, functions 88 %). The send and sponsored paths are run by the live tests.
 - [x] **The main flow runs end to end through Core, live** (testnet; Concordium's chain cannot run on a fork): the
   packed module registered with Tether's published `@tetherto/wdk` 1.0.0-beta.23 (`registerWallet`), the test account
   got with `getAccountByPath`, its address, CCD, PLT and CIS-2 balances, CCD and PLT fee quotes, its read-only account
@@ -58,7 +61,31 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 - [x] **Disposal is tested through both the manager and the account** (`test/unit/dispose.test.mjs`: the seed is
   zeroed and dropped; an account keeps its public key and loses its private key; accounts cannot be got after
   disposal). A read-only account holds no keys.
-- [ ] **`wdk-review-jsdocs`, `wdk-review-dts` and `wdk-review-tests`: not run** on this module.
+- [x] **`wdk-review-jsdocs`, `wdk-review-dts` and `wdk-review-tests`: run, and their findings fixed where the fix
+  changes no code.** Tether's three review skills
+  ([tetherto/wdk-agent-skills](https://github.com/tetherto/wdk-agent-skills) at `2ade671`), applied by hand:
+  - **JSDoc:** every class, method, constant and typedef in `src/` documented (`@param` with dashes, `@returns`,
+    `@throws`, no defaults in brackets); overridden methods use the base package's descriptions; members only the
+    module uses are `@private`, or `@protected` where the full account uses the read-only account's. A tree
+    comparison of each file before and after (comments are not part of the tree) shows the code is unchanged.
+  - **Declarations:** `types/index.d.ts` edited by hand (`build:types` not run); the base package's types the API uses
+    (`Transaction`, `TransactionResult`, `TransferOptions`, `TransferResult`, `KeyPair`, `WalletConfig`) are
+    re-exported, and the module's own types are exported from `index.js` and `types/`; 0.1.0's names
+    (`TransactionRequest`, `FeeQuote` …) stay, now as the base package's types.
+  - **Tests:** the tests added on this branch compare exact values (the signatures, the error's class, hash, reason and
+    message), one method per test.
+
+  What the skills ask that is not done, and why:
+  - Type-checking the JSDoc against the code (`tsc --checkJs`) leaves 16 errors, all in the code, not the comments:
+    fallbacks for shapes older versions of Concordium's SDK returned (`.value`, `moduleState`, `tokenId`), a sponsored
+    transaction's type as the SDK declares it, and the manager clearing the base class's private `_seed` (the base
+    keeps the seed after `dispose()`). Changing them changes code.
+  - Tests inject a fake node by setting the account's `_getClient` (the test rules ask for module mocking instead):
+    Node 18, in the CI matrix, has no module mocking.
+  - The signed CCD transfer's signature cannot be written into the test: the transaction carries an expiry time, and
+    Node 18 cannot fake the clock. The test checks the signature with Concordium's SDK instead.
+  - Live tests run on testnet, not a fork (Concordium's chain cannot run on one), and the tests are in `test/`, not
+    `tests/`, as in 0.1.0.
 
 ## Documentation
 
@@ -84,7 +111,7 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 | M3 Keep failures distinct | not met | 21 places throw a plain `Error`; `AccountNotCreatedError` and `TransactionRejectedError` extend `Error`, not `WdkError`. Tether's rule: reuse WDK's errors first, extend `WdkError` for your own, mark each with `@throws` |
 | M4 Never lose a transaction | partly | A rejected outcome is `TransactionRejectedError`, with the hash and the reject reason; a success returns the hash. But if waiting for finalization fails (the node cannot be asked, or a timeout), the SDK's error comes through without the hash, although the transaction was already sent: the caller cannot follow it up. Tether's rule: keep a failed submission distinct from an unknown outcome, with the transaction's identifier |
 | M5 Add, don't redefine | pass (on this branch) | `toReadOnlyAccount()` now returns a read-only account (0.1.0 returned the full account, which can sign). `getAccount(index)` and `getFeeRates()` throw `NotImplementedError` (Concordium's paths need three numbers; fees are quoted per transaction), as the README says |
-| M6 Export what callers need | pass | `index.js` and `types/`: the manager, both account classes, the presets and the errors |
+| M6 Export what callers need | pass | `index.js` and `types/`: the manager, both account classes, the presets, the errors, the module's types and the base package's types its API uses |
 | M7 Secrets and logs to the host | pass, one note | No console output (the only `console` is in a usage example in `index.js`'s comment). The module contacts the configured node, and `getCis2Metadata` fetches the metadata URL a token's contract publishes (any host); the README mentions the "off-chain metadata document" but could say plainly that this contacts that host |
 
 ## Not done on this branch (left to the maintainers)
@@ -92,5 +119,5 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 - Kebab-case file names (Tether's template uses `wallet-manager-<chain>.js`): a rename touches every import and is the
   change most likely to collide with other work, so it is left for the maintainers to decide.
 - The open items above: WDK errors (M3), keeping the hash when the wait for
-  finalization fails (M4), the README's supported WDK versions, fee caps and the metadata fetch, the review skills,
-  and Bare (Concordium's SDK).
+  finalization fails (M4), the README's supported WDK versions, fee caps and the metadata fetch, and Bare
+  (Concordium's SDK).

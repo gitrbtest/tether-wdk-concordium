@@ -1,34 +1,43 @@
-/**
- * WalletAccountConcordium
- * -------------------------------------------------------------------
- * Extends `WalletAccountReadOnlyConcordium` (the reads: balances, quotes,
- * receipts, metadata, signature checks) with the account's keys: message
- * signing, CCD and token transfers, and sponsored PLT transactions, as Tether's
- * chain modules do (`WalletAccountEvm` extends `WalletAccountReadOnlyEvm`).
- * Account paths identify provider, identity, and credential.
- *
- * Concordium-specific: an address only exists on-chain after identity +
- * credential onboarding, so getBalance throws AccountNotCreatedError for an
- * account that hasn't been created yet (rather than a misleading 0).
- */
-
 import { NotImplementedError } from '@tetherto/wdk-wallet'
 import * as plt from '@concordium/web-sdk/plt'
 import WalletAccountReadOnlyConcordium, { AccountNotCreatedError, parseTokenRef, tokenDecimals } from './WalletAccountReadOnlyConcordium.js'
+
+/** @typedef {import('@tetherto/wdk-wallet').Transaction} Transaction */
+/** @typedef {import('@tetherto/wdk-wallet').TransactionResult} TransactionResult */
+/** @typedef {import('@tetherto/wdk-wallet').TransferOptions} TransferOptions */
+/** @typedef {import('@tetherto/wdk-wallet').TransferResult} TransferResult */
+/** @typedef {import('@tetherto/wdk-wallet').KeyPair} KeyPair */
+/** @typedef {import('@concordium/web-sdk').ConcordiumHdWallet} ConcordiumHdWallet */
+/** @typedef {import('@concordium/web-sdk').ConcordiumGRPCClient} ConcordiumGRPCClient */
+/** @typedef {import('@concordium/web-sdk').CryptographicParameters} CryptographicParameters */
+/** @typedef {import('@concordium/web-sdk').RejectReason} RejectReason */
+/** @typedef {import('@concordium/web-sdk').Transaction.Finalized} SignedTransaction */
+/** @typedef {import('@concordium/web-sdk').Transaction.JSON} SponsoredTransactionJSON */
+
+/**
+ * The options to build a sponsorable PLT transfer.
+ *
+ * @typedef {Object} BuildSponsorableTransferOptions
+ * @property {string} token - The PLT to transfer, by its symbol ('TN' or 'plt:TN'); sponsored transfers support PLTs
+ *   only.
+ * @property {string} recipient - The recipient's Base58 address.
+ * @property {number | bigint} amount - The amount, in the token's base units.
+ * @property {string} sponsorAddress - The Base58 address of the sponsor, the account that co-signs and pays the fee.
+ */
 
 // Kept importable from here, where they were before the read-only class existed.
 export { AccountNotCreatedError, parseTokenRef }
 
 /**
- * Thrown when a transaction is submitted and FINALIZES, but its on-chain outcome
- * is a rejection (e.g. insufficient balance). The transaction still has a hash
- * and cost the fee — it just didn't do what was asked. Carries the hash and the
- * SDK reject reason so callers can inspect why rather than parse a string.
+ * The error a transaction is reported with when it was sent and finalized, but refused on chain (e.g. not enough
+ * funds). The transaction was included in a block and its fee was paid.
  */
 export class TransactionRejectedError extends Error {
   /**
-   * @param {string} hash    The finalized transaction hash.
-   * @param {object} [reason] The SDK RejectReason (a tagged object with a `tag`).
+   * Creates a new transaction-rejected error.
+   *
+   * @param {string} hash - The finalized transaction's hash.
+   * @param {RejectReason} [reason] - Why the chain refused it, as Concordium's SDK reports it (with its `tag`).
    */
   constructor (hash, reason) {
     super(`Transaction ${hash} finalized but was rejected (${reason?.tag ?? 'unknown reason'}).`)
@@ -38,7 +47,33 @@ export class TransactionRejectedError extends Error {
   }
 }
 
+/**
+ * A Concordium account with its keys: everything a read-only account reads, plus signing messages, sending CCD,
+ * transferring PLT and CIS-2 tokens, and sponsored PLT transfers (a sponsor pays the fee). Accounts are got from
+ * `WalletManagerConcordium` by their path, 'provider/identity/account'.
+ *
+ * @example
+ * const account = await wallet.getAccountByPath('0/0/0')
+ * const { hash, fee } = await account.sendTransaction({ to: recipient, value: 1_000_000n })   // 1 CCD
+ */
 export default class WalletAccountConcordium extends WalletAccountReadOnlyConcordium {
+  /**
+   * Creates a new wallet account. Accounts are made by `WalletManagerConcordium` (`getAccountByPath`), which passes its
+   * key derivation and node connection.
+   *
+   * @param {Object} options - What the account is made from.
+   * @param {ConcordiumHdWallet} options.wallet - The wallet's key derivation (from its seed).
+   * @param {() => Promise<ConcordiumGRPCClient>} [options.getClient] - Returns the node client to use; without it, every
+   *   call that needs the node fails, saying so.
+   * @param {() => Promise<CryptographicParameters>} options.getGlobal - Returns the network's cryptographic parameters
+   *   (to work out the address).
+   * @param {typeof fetch} [options.fetch] - The HTTP function for CIS-2 metadata documents (default: the global fetch).
+   * @param {'Mainnet' | 'Testnet'} options.network - The network whose keys are derived.
+   * @param {number} options.providerIndex - The identity provider's number.
+   * @param {number} options.identityIndex - The identity's number with that provider.
+   * @param {number} options.credNumber - The account's number under the identity.
+   * @param {string} [options.address] - The account's Base58 address, when already known.
+   */
   constructor ({
     wallet, getClient, getGlobal, fetch: fetchFn = (url, options) => fetch(url, options),
     network, providerIndex, identityIndex, credNumber, address
@@ -48,23 +83,40 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
       getClient: getClient ?? (async () => { throw new Error('No node connection: get accounts from WalletManagerConcordium.') }),
       fetch: fetchFn
     })
+    /** @private */
     this._wallet = wallet
+    /** @private */
     this._getGlobal = getGlobal
+    /** @private */
     this._network = network
+    /** @private */
     this._providerIndex = providerIndex
+    /** @private */
     this._identityIndex = identityIndex
+    /** @private */
     this._credNumber = credNumber
   }
 
-  // ---- IWalletAccount identity ----
-
-  /** Whether this account has been disposed. */
+  /**
+   * True if the account has been disposed.
+   *
+   * @type {boolean}
+   */
   get disposed () { return this._disposed === true }
 
-  /** Concordium path "provider/identity/cred". */
+  /**
+   * The derivation path of this account: its identity provider, identity and account numbers, as
+   * 'provider/identity/account' (Concordium's keys are derived from these three numbers, not a BIP-44 path).
+   *
+   * @type {string}
+   */
   get path () { return `${this._providerIndex}/${this._identityIndex}/${this._credNumber}` }
 
-  /** The account's key pair (Ed25519). */
+  /**
+   * The account's key pair (Ed25519). After `dispose()`, the public key is kept and the private key is null.
+   *
+   * @type {KeyPair}
+   */
   get keyPair () {
     if (this._disposed) return { publicKey: this._disposedPublicKey, privateKey: null }
     return {
@@ -73,9 +125,13 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     }
   }
 
-  // ---- read operations ----
-
-  /** Derive and return the Base58 account address. Overrides the base. */
+  /**
+   * Returns the account's address, worked out from its keys and the network's cryptographic parameters when not
+   * already known.
+   *
+   * @returns {Promise<string>} The account's Base58 address.
+   * @throws {Error} If the address has to be worked out and the node cannot be asked for the network's parameters.
+   */
   async getAddress () {
     if (this._addr) return this._addr
     const global = await this._getGlobal()
@@ -89,9 +145,10 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   }
 
   /**
-   * A read-only account for the same address: it can read (balances, quotes, receipts, metadata, signature checks)
-   * but holds no keys, so it cannot sign or send. It shares this account's node connection.
-   * @returns {Promise<WalletAccountReadOnlyConcordium>}
+   * Returns a read-only copy of the account: it reads (balances, quotes, receipts, metadata, signature checks) but holds
+   * no keys, so it cannot sign or send. It shares this account's node connection; the same copy is returned each time.
+   *
+   * @returns {Promise<WalletAccountReadOnlyConcordium>} The read-only account.
    */
   async toReadOnlyAccount () {
     if (!this._readOnlyAccount) {
@@ -103,7 +160,10 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return this._readOnlyAccount
   }
 
-  /** Erase key references. The public key is kept: it is not secret, and keyPair stays readable. */
+  /**
+   * Disposes the account: drops its key derivation, so the private key is no longer reachable. The public key stays
+   * readable through `keyPair`. A second call does nothing.
+   */
   dispose () {
     if (this._disposed) return
     this._disposedPublicKey = this._wallet?.getAccountPublicKey(
@@ -112,9 +172,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     this._wallet = null
   }
 
-  // ---- native CCD transfers ----
-
-  /** Build an AccountSigner for this single-credential, single-key account. */
+  /** @private */
   _signer () {
     const keyHex = Buffer.from(
       this._wallet.getAccountSigningKey(this._providerIndex, this._identityIndex, this._credNumber)
@@ -123,7 +181,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return s.buildBasicAccountSigner(keyHex)
   }
 
-  /** Build an unsigned simple-transfer transaction for { to, value(microCCD) }. */
+  /** @private */
   async _buildTransfer ({ to, value }) {
     const s = this._sdk
     const client = await this._getClient()
@@ -135,21 +193,23 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return s.Transaction.transfer({ toAddress, amount }).addMetadata(header).build()
   }
 
-  /** Sign a transfer, returning the finalized signed transaction (not broadcast). */
+  /**
+   * Signs a transaction: builds a CCD transfer from this account, with the account's next nonce from the node and an
+   * expiry one hour ahead, and signs it. Nothing is sent.
+   *
+   * @param {Transaction} tx - The transfer: the recipient's Base58 address and the amount in microCCD.
+   * @returns {Promise<SignedTransaction>} The signed transaction, ready for `sendTransaction`.
+   * @throws {Error} If the recipient is not a Base58 account address, or the node cannot be asked for the nonce.
+   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   */
   async signTransaction (tx) {
     const transaction = await this._buildTransfer(tx)
     return this._sdk.Transaction.signAndFinalize(transaction, this._signer())
   }
 
-  /**
-   * Wait for a submitted transaction to finalize, then turn a rejected on-chain
-   * outcome into a thrown error. Shared by every submission method so they all
-   * report success and failure the same way.
-   * @param {import('@concordium/web-sdk').TransactionHash.Type} hash
-   * @returns {Promise<{hash: string, fee: bigint}>} On success (finalized, not rejected).
-   * @throws {TransactionRejectedError} If the transaction finalizes in a rejected state.
-   * @throws {Error} If the finalized outcome cannot be read.
-   */
+  // Waits for a sent transaction to be finalized; a finalized transaction the chain refused is
+  // TransactionRejectedError, so every sending method reports success and failure the same way.
+  /** @private */
   async _awaitFinalized (hash) {
     const s = this._sdk
     const client = await this._getClient()
@@ -164,13 +224,16 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   }
 
   /**
-   * Send native CCD. Accepts either a { to, value } transaction (built + signed
-   * here) or an already-signed transaction. Waits for finalization and reports a
-   * rejected on-chain outcome as an error rather than a normal result.
-   * @returns {Promise<{hash: string, fee: bigint}>} On success (finalized, not rejected).
-   * @throws {AccountNotCreatedError} If this account does not exist on-chain yet.
-   * @throws {TransactionRejectedError} If the transaction finalizes in a rejected state.
-   * @throws {Error} If the node rejects the submission (e.g. verification/nonce failure).
+   * Sends a transaction: a CCD transfer, given as a request (built and signed here) or already signed
+   * (`signTransaction`). Waits until it is finalized, so a transaction refused on chain is reported as an error, not
+   * a result.
+   *
+   * @param {Transaction | SignedTransaction} tx - The transfer request, or a signed transaction.
+   * @returns {Promise<TransactionResult>} The transaction's hash, and the fee paid, in microCCD.
+   * @throws {TransactionRejectedError} If the transaction is finalized but refused on chain (its fee was paid).
+   * @throws {Error} If the finalized outcome cannot be read (the message has the hash).
+   * @throws {Error} If the node refuses the transaction (e.g. a nonce or signature problem), or cannot be asked.
+   * @throws {TypeError} If the account has been disposed (its keys are gone).
    */
   async sendTransaction (tx) {
     const client = await this._getClient()
@@ -181,7 +244,14 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return this._awaitFinalized(hash)
   }
 
-  /** Sign an arbitrary message (Ed25519). */
+  /**
+   * Signs a message with the account's key, as Concordium's wallets sign messages (the message is bound to the
+   * account's address).
+   *
+   * @param {string} message - The message to sign.
+   * @returns {Promise<string>} The message's signature, as JSON text (for `verify`).
+   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   */
   async sign (message) {
     const s = this._sdk
     const sender = s.AccountAddress.fromBase58(await this.getAddress())
@@ -190,10 +260,18 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   }
 
   /**
-   * Transfer a PLT or CIS-2 token. amount is in base units.
-   * @returns {Promise<{hash: string, fee: bigint}>} On success (finalized, not rejected).
-   * @throws {TransactionRejectedError} If the transfer finalizes in a rejected state.
-   * @throws {Error} If token decimals/energy can't be determined, or the node rejects the submission.
+   * Transfers a token to another address: a PLT or a CIS-2 token. Waits until the transfer is finalized. For CIS-2, the
+   * contract's transfer is dry-run on the node first, and the energy allowed is 20 % above what the dry run used.
+   *
+   * @param {TransferOptions} options - The transfer's options: the token (a PLT symbol, or
+   *   'cis2:<index>:<subindex>:<tokenIdHex>'), the recipient's Base58 address and the amount in the token's base units.
+   * @returns {Promise<TransferResult>} The transfer's hash, and the fee paid, in microCCD.
+   * @throws {TransactionRejectedError} If the transfer is finalized but refused on chain (its fee was paid).
+   * @throws {Error} If a PLT's decimals cannot be determined (nothing is sent).
+   * @throws {Error} If the CIS-2 dry run fails (nothing is sent; the message has the contract's reason).
+   * @throws {Error} If the token identifier or recipient cannot be read, the node refuses the transfer or cannot be
+   *   asked, or the finalized outcome cannot be read.
+   * @throws {TypeError} If the account has been disposed (its keys are gone).
    */
   async transfer ({ token, recipient, amount }) {
     const ref = parseTokenRef(token)
@@ -202,8 +280,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
       : this._pltTransfer(ref, recipient, BigInt(amount))
   }
 
-  // ---- PLT (protocol-level token) ----
-
+  /** @private */
   async _pltTransfer (ref, recipient, amount) {
     const s = this._sdk
     const client = await this._getClient()
@@ -223,8 +300,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return this._awaitFinalized(hash)
   }
 
-  // ---- CIS-2 (smart-contract token) ----
-
+  /** @private */
   async _cis2Transfer (ref, recipient, amount) {
     const s = this._sdk
     const contract = await this._cis2Contract(ref)
@@ -236,7 +312,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return this._awaitFinalized(hash)
   }
 
-  /** Dry-run a CIS-2 transfer to size the max execution energy (+20% headroom). */
+  /** @private */
   async _cis2Energy (contract, from, transfer) {
     const s = this._sdk
     const dry = await contract.dryRun.transfer(from, transfer)
@@ -248,32 +324,33 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return s.Energy.create(buffered)
   }
 
-  // ---- sponsored transactions ----
-  //
-  // Concordium-specific; beyond the standard WDK interface. Lets a token holder
-  // spend WITHOUT holding CCD: a separate sponsor account co-signs and pays the
-  // fee. A sponsored transaction carries TWO signatures — the account (sender)
-  // and the sponsor — and EITHER may sign first. That gives FOUR signing
-  // scenarios, all supported here, with signing SEPARATED from submission:
+  // Sponsored transactions (Concordium-specific, beyond WDK's interface) let a token holder spend WITHOUT holding
+  // CCD: a sponsor account co-signs and pays the fee. A sponsored transaction carries TWO signatures, the account's
+  // (the sender's) and the sponsor's, and EITHER may sign first. That gives FOUR signing scenarios, all supported
+  // here, with signing separate from sending:
   //
   //   buildSponsorableTransfer(...)   -> unsigned signable (sender metadata + sponsor set)
   //   1. signAsAccountToBeSponsored() account signs first -> awaiting sponsor
   //   2. signAsAccountPreSponsored()  account signs after -> complete
   //   3. signAsSponsorToBeSigned()    sponsor signs first -> awaiting account
   //   4. signAsSponsorSigned()        sponsor signs after -> complete
-  //   submitSponsored(...)            broadcast a fully-signed transaction
+  //   submitSponsored(...)            send a fully-signed transaction
   //
   //   Order "sponsor first":  build -> (3) -> (2) -> submit
   //   Order "account first":  build -> (1) -> (4) -> submit
   //
-  // The sender builds (it owns the nonce and is told the sponsor address). Each
-  // sign method only ADDS a signature and returns JSON; submit finalizes + sends.
+  // The sender builds (it owns the nonce and is told the sponsor address). Each sign method only ADDS a signature and
+  // returns JSON; submit finalizes and sends.
 
   /**
-   * SENDER builds the unsigned sponsorable PLT transfer: payload + sender
-   * metadata (this account, nonce, expiry) + the sponsor address. No signatures.
-   * @param {{token:string, recipient:string, amount:number|bigint, sponsorAddress:string}} o
-   * @returns {Promise<object>} a Transaction.JSON signable object
+   * Builds an unsigned, sponsorable PLT transfer from this account (the sender): the transfer, the sender's next nonce
+   * and an expiry 30 minutes ahead, and the sponsor's address. Nothing is signed or sent.
+   *
+   * @param {BuildSponsorableTransferOptions} options - The transfer, and who sponsors it.
+   * @returns {Promise<SponsoredTransactionJSON>} The unsigned transaction, as JSON to pass between the signers.
+   * @throws {NotImplementedError} If the token is a CIS-2 token (sponsored transfers support PLTs only).
+   * @throws {Error} If the PLT's decimals cannot be determined.
+   * @throws {Error} If the recipient or sponsor is not a Base58 account address, or the node cannot be asked.
    */
   async buildSponsorableTransfer ({ token, recipient, amount, sponsorAddress }) {
     const ref = parseTokenRef(token)
@@ -297,31 +374,63 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return s.Transaction.toJSON(signable)
   }
 
-  /** Scenario 1 — account signs first; result still awaits the sponsor. */
+  /**
+   * Signs a sponsorable transaction as its sender, first: the result still needs the sponsor's signature (scenario 1).
+   *
+   * @param {SponsoredTransactionJSON} transactionJson - The unsigned transaction, from `buildSponsorableTransfer`.
+   * @returns {Promise<SponsoredTransactionJSON>} The transaction with the sender's signature added.
+   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   */
   async signAsAccountToBeSponsored (transactionJson) {
     return this._addAccountSignature(transactionJson)
   }
 
-  /** Scenario 2 — account signs a sponsor-signed transaction; result is complete. */
+  /**
+   * Signs a sponsorable transaction as its sender, after the sponsor: the result is complete, ready for
+   * `submitSponsored` (scenario 2).
+   *
+   * @param {SponsoredTransactionJSON} sponsorSignedJson - The transaction, already signed by the sponsor.
+   * @returns {Promise<SponsoredTransactionJSON>} The transaction with both signatures.
+   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   */
   async signAsAccountPreSponsored (sponsorSignedJson) {
     return this._addAccountSignature(sponsorSignedJson)
   }
 
-  /** Scenario 3 — sponsor signs first; result still awaits the account. */
+  /**
+   * Signs a sponsorable transaction as its sponsor, first: the result still needs the sender's signature (scenario 3).
+   * This account is the sponsor.
+   *
+   * @param {SponsoredTransactionJSON} transactionJson - The unsigned transaction, from the sender's
+   *   `buildSponsorableTransfer`.
+   * @returns {Promise<SponsoredTransactionJSON>} The transaction with the sponsor's signature added.
+   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   */
   async signAsSponsorToBeSigned (transactionJson) {
     return this._addSponsorSignature(transactionJson)
   }
 
-  /** Scenario 4 — sponsor signs an account-signed transaction; result is complete. */
+  /**
+   * Signs a sponsorable transaction as its sponsor, after the sender: the result is complete, ready for
+   * `submitSponsored` (scenario 4). This account is the sponsor.
+   *
+   * @param {SponsoredTransactionJSON} accountSignedJson - The transaction, already signed by the sender.
+   * @returns {Promise<SponsoredTransactionJSON>} The transaction with both signatures.
+   * @throws {TypeError} If the account has been disposed (its keys are gone).
+   */
   async signAsSponsorSigned (accountSignedJson) {
     return this._addSponsorSignature(accountSignedJson)
   }
 
   /**
-   * Broadcast a fully-signed sponsored transaction (both signatures present).
-   * @returns {Promise<{hash: string, fee: bigint}>} On success (finalized, not rejected).
-   * @throws {TransactionRejectedError} If the transaction finalizes in a rejected state.
-   * @throws {Error} If the node rejects the submission.
+   * Sends a fully signed sponsored transaction (both signatures present) and waits until it is finalized. The sponsor
+   * pays the fee.
+   *
+   * @param {SponsoredTransactionJSON} fullySignedJson - The transaction, signed by the sender and the sponsor.
+   * @returns {Promise<TransactionResult>} The transaction's hash, and the fee, in microCCD.
+   * @throws {TransactionRejectedError} If the transaction is finalized but refused on chain (the sponsor paid the fee).
+   * @throws {Error} If the finalized outcome cannot be read (the message has the hash).
+   * @throws {Error} If the node refuses the transaction (e.g. a missing signature), or cannot be asked.
    */
   async submitSponsored (fullySignedJson) {
     const s = this._sdk
@@ -331,13 +440,14 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return this._awaitFinalized(hash)
   }
 
-  // -- internal: add one signature (account or sponsor) to a signable JSON --
+  /** @private */
   async _addAccountSignature (json) {
     const s = this._sdk
     const signed = await s.Transaction.sign(s.Transaction.signableFromJSON(json), this._signer())
     return s.Transaction.toJSON(signed)
   }
 
+  /** @private */
   async _addSponsorSignature (json) {
     const s = this._sdk
     const sponsored = await s.Transaction.sponsor(s.Transaction.signableFromJSON(json), this._signer())
@@ -345,7 +455,13 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   }
 }
 
-/** Pull the fee (microCCD bigint) out of a finalized transaction status. */
+/**
+ * Returns the fee a finalized transaction cost, from its summary as the node reports it.
+ *
+ * @param {{ summary?: { cost?: unknown, energyCost?: unknown }, cost?: unknown }} status - The finalized transaction's
+ *   status (its fee is read from the summary's cost).
+ * @returns {bigint} The fee, in microCCD (0 if the summary has none).
+ */
 function extractFee (status) {
   const cost = status?.summary?.cost ?? status?.cost ?? status?.summary?.energyCost
   try { return BigInt(cost?.microCcdAmount ?? cost ?? 0n) } catch { return 0n }

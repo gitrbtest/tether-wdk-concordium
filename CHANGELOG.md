@@ -10,6 +10,12 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 - A Bare entry (`bare.js`, the `bare` export), as Tether's modules have, and its reproducer (`npm run test:bare`). It does not run on Bare yet: Concordium's SDK does not load there (see the README's "Bare" section).
 - `SECURITY.md` (how to report a vulnerability privately), `.env.example` (every variable the tests read) and `.editorconfig`, as Tether's module template has.
 - `WalletAccountReadOnlyConcordium`: a Concordium account that can only read (address, CCD and token balances, fee quotes, transaction receipts, CIS-2 metadata, signature checks) and holds no keys, as Tether's chain modules have (`WalletAccountReadOnlyEvm`). `WalletAccountConcordium` now extends it. Get one from a full account, or for any address: `new WalletAccountReadOnlyConcordium(address, CONCORDIUM_TESTNET_CONFIG)`.
+- Type exports, from `index.js` and `types/`: the base package's types the API uses (`Transaction`, `TransactionResult`, `TransferOptions`, `TransferResult`, `KeyPair`, `WalletConfig`), so an app need not depend on `@tetherto/wdk-wallet` for them, and the module's own (`SignedTransaction`, `SharedNodeConnection`, beside the existing `Cis2Metadata`, `SponsoredTransactionJSON` and the option types).
+- JSDoc for every class, method, constant and type in `src/`, following Tether's `wdk-review-jsdocs` rules (comments only; no code changed).
+
+### Changed
+
+- Declarations (`types/index.d.ts`) now use the types the code returns: `TransactionRequest`, `TransactionResult`, `TransferOptions` and `FeeQuote` are the base package's types (the same shapes as before); `signTransaction` returns a `SignedTransaction` (Concordium's SDK's `Transaction.Finalized`, was `unknown`); `SponsoredTransactionJSON` is the SDK's `Transaction.JSON` (was `Record<string, unknown>`); `keyPair` is the base package's `KeyPair`; `getTransactionReceipt` returns the SDK's `BlockItemStatus | null`; `TransactionRejectedError.rejectReason` is the SDK's `RejectReason | null`; the read-only account's constructor declares its optional third parameter, a shared node connection.
 
 ### Fixed
 

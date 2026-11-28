@@ -1,22 +1,58 @@
-/**
- * WalletAccountReadOnlyConcordium
- * -------------------------------------------------------------------
- * A Concordium account that can only read: its address, CCD and token balances, fee quotes, transaction receipts,
- * CIS-2 metadata and message-signature checks. It holds no keys, so it cannot sign or send. Extends
- * `WalletAccountReadOnly` from `@tetherto/wdk-wallet`, as Tether's chain modules do (e.g. `WalletAccountReadOnlyEvm`);
- * `WalletAccountConcordium` extends this class and adds the keys.
- *
- * Get one from a full account (`await account.toReadOnlyAccount()`, sharing its node connection), or on its own for
- * any address: `new WalletAccountReadOnlyConcordium(address, CONCORDIUM_TESTNET_CONFIG)`.
- */
-
 import { WalletAccountReadOnly, NotImplementedError } from '@tetherto/wdk-wallet'
 import * as sdk from '@concordium/web-sdk'
 import * as plt from '@concordium/web-sdk/plt'
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs'
 import { parseConfig } from './config.js'
 
+/** @typedef {import('@tetherto/wdk-wallet').Transaction} Transaction */
+/** @typedef {import('@tetherto/wdk-wallet').TransactionResult} TransactionResult */
+/** @typedef {import('@tetherto/wdk-wallet').TransferOptions} TransferOptions */
+/** @typedef {import('@tetherto/wdk-wallet').TransferResult} TransferResult */
+/** @typedef {import('@concordium/web-sdk').BlockItemStatus} BlockItemStatus */
+/** @typedef {import('@concordium/web-sdk').ConcordiumGRPCClient} ConcordiumGRPCClient */
+/** @typedef {import('@concordium/web-sdk/plt').Token.Type} PltToken */
+/** @typedef {import('./config.js').WalletManagerConcordiumConfig} WalletManagerConcordiumConfig */
+
+/**
+ * A CIS-2 token's metadata: the URL its contract publishes, and the JSON document found there.
+ *
+ * @typedef {Object} Cis2Metadata
+ * @property {string} url - The metadata URL the token's contract publishes on chain.
+ * @property {Record<string, unknown> | null} metadata - The JSON document at that URL (name, symbol, decimals …), or
+ *   null if it cannot be fetched or is not JSON.
+ */
+
+/**
+ * A node connection to share with an account, instead of opening its own.
+ *
+ * @typedef {Object} SharedNodeConnection
+ * @property {() => Promise<ConcordiumGRPCClient>} [getClient] - Returns the Concordium node client to use (without it, the
+ *   configuration's node is used).
+ * @property {typeof fetch} [fetch] - The HTTP function for CIS-2 metadata documents (default: the global fetch).
+ */
+
+/**
+ * A token identifier, read: a protocol-level token (PLT) by its symbol, or a CIS-2 token by its contract and token id.
+ *
+ * @typedef {Object} TokenRef
+ * @property {'plt' | 'cis2'} kind - Whether the token is a protocol-level token or a CIS-2 contract token.
+ * @property {string} [symbol] - The PLT's symbol, e.g. 'TN' (for a PLT).
+ * @property {bigint} [index] - The CIS-2 contract's index (for a CIS-2 token).
+ * @property {bigint} [subindex] - The CIS-2 contract's subindex (for a CIS-2 token).
+ * @property {string} [tokenId] - The CIS-2 token id, as hex; empty for a single-token contract (for a CIS-2 token).
+ */
+
+/**
+ * The error a Concordium account is reported with when it does not exist on chain yet.
+ */
 export class AccountNotCreatedError extends Error {
+  /**
+   * Creates a new account-not-created error.
+   *
+   * @param {string} [address] - The Base58 address of the account, when known.
+   * @param {Object} [options] - Where the account was looked for.
+   * @param {string} [options.path] - The account path ('provider/identity/account') that has no account on chain.
+   */
   constructor (address, { path } = {}) {
     const account = path === undefined ? (address ?? '(derived)') : `at path "${path}"`
     super(`Concordium account ${account} does not exist on-chain yet. ` +
@@ -27,20 +63,37 @@ export class AccountNotCreatedError extends Error {
   }
 }
 
+/**
+ * A Concordium account that can only read: its address, CCD and token balances, fee quotes, transaction receipts,
+ * CIS-2 metadata and message-signature checks. It holds no keys, so it cannot sign or send.
+ *
+ * @example
+ * const readOnly = await account.toReadOnlyAccount()
+ * const balance = await readOnly.getBalance()   // microCCD
+ *
+ * const any = new WalletAccountReadOnlyConcordium('3GEmZc57STNxVqWykUceXAeCVsDzaogq6wNZhDLAV8bRNYzUYd', CONCORDIUM_TESTNET_CONFIG)
+ */
 export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOnly {
   /**
-   * @param {string} [address] The Base58 account address (a full account may derive it later).
-   * @param {object} [config] The wallet configuration (`useMainnetKeyDerivation`, `grpcUrl`), e.g.
-   *   CONCORDIUM_TESTNET_CONFIG, used to connect to the node when no connection is shared.
-   * @param {{ getClient?: () => Promise<object>, fetch?: typeof fetch }} [shared] A node connection (and HTTP) to share,
-   *   as a full account and its wallet manager do.
+   * Creates a new read-only wallet account. On its own, it connects to the node in the configuration when it first
+   * reads; a full account shares its node connection instead.
+   *
+   * @param {string} [address] - The account's Base58 address (a full account works it out from its keys instead).
+   * @param {Partial<WalletManagerConcordiumConfig>} [config] - The wallet configuration, e.g. CONCORDIUM_TESTNET_CONFIG;
+   *   needed when no connection is shared.
+   * @param {SharedNodeConnection} [connection] - A node connection to share, as a full account does.
+   * @throws {Error} If no connection is shared and the configuration is missing or not valid.
    */
   constructor (address, config = {}, { getClient, fetch: fetchFn = (url, options) => fetch(url, options) } = {}) {
     super(address, config)
-    this._sdk = sdk // the statically-imported @concordium/web-sdk namespace
-    this._fetch = fetchFn // HTTP for CIS-2 metadata; injectable like getClient
-    this._addr = address || null // cache for the address (a full account derives it)
+    /** @protected */
+    this._sdk = sdk
+    /** @protected */
+    this._fetch = fetchFn
+    /** @protected */
+    this._addr = address || null
     if (getClient) {
+      /** @protected */
       this._getClient = getClient
     } else {
       const { grpcEndpoint } = parseConfig(config) // validated before any connection is made
@@ -55,20 +108,35 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     }
   }
 
-  // ---- read operations ----
-
-  /** The Base58 account address. */
+  /**
+   * Returns the account's address.
+   *
+   * @returns {Promise<string>} The account's Base58 address.
+   */
   async getAddress () {
     if (this._addr) return this._addr
     return super.getAddress()
   }
 
-  /** Native CCD balance (microCCD). Throws AccountNotCreatedError if not on-chain. */
+  /**
+   * Returns the account's native token balance: its CCD, in microCCD (1 CCD = 1,000,000 microCCD).
+   *
+   * @returns {Promise<bigint>} The CCD balance, in microCCD.
+   * @throws {AccountNotCreatedError} If the account does not exist on chain.
+   * @throws {Error} If the node cannot be asked (the node client's error).
+   */
   async getBalance () {
     return this.getBalanceForAddress(await this.getAddress())
   }
 
-  /** Read the CCD balance of an explicit Base58 address. */
+  /**
+   * Returns the CCD balance of any account, by its address.
+   *
+   * @param {string} addressStr - The account's Base58 address.
+   * @returns {Promise<bigint>} The CCD balance, in microCCD.
+   * @throws {AccountNotCreatedError} If no account exists at that address.
+   * @throws {Error} If the address is not a Base58 account address, or the node cannot be asked.
+   */
   async getBalanceForAddress (addressStr) {
     const client = await this._getClient()
     const addr = this._sdk.AccountAddress.fromBase58(addressStr)
@@ -83,9 +151,12 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
   }
 
   /**
-   * Estimate the fee of a transfer without sending, using the SDK's own cost
-   * functions: getEnergyCost(type, payload) then convertEnergyToMicroCcd().
-   * @returns {Promise<{fee: bigint}>} fee in microCCD
+   * Quotes the costs of a send transaction operation: the fee of a CCD transfer, worked out with Concordium's own cost
+   * functions and the chain's current parameters. Nothing is sent.
+   *
+   * @param {Transaction} tx - The transfer: the recipient's Base58 address and the amount in microCCD.
+   * @returns {Promise<Omit<TransactionResult, 'hash'>>} The transfer's fee, in microCCD.
+   * @throws {Error} If the recipient is not a Base58 account address, or the node cannot be asked.
    */
   async quoteSendTransaction (tx) {
     const s = this._sdk
@@ -101,7 +172,14 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     return { fee }
   }
 
-  /** Verify a message signature produced by sign(). */
+  /**
+   * Verifies a message's signature, against the account's keys as the chain records them.
+   *
+   * @param {string} message - The original message.
+   * @param {string} signature - The signature to verify, as `sign` returns it (JSON text).
+   * @returns {Promise<boolean>} True if the signature is valid.
+   * @throws {Error} If the signature is not JSON, or the node cannot be asked for the account's keys.
+   */
   async verify (message, signature) {
     const s = this._sdk
     const sender = s.AccountAddress.fromBase58(await this.getAddress())
@@ -109,11 +187,27 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     return s.verifyMessageSignature(message, JSON.parse(signature), info)
   }
 
-  /** Normalized receipts are unsupported; use getTransactionReceipt. */
+  /**
+   * Returns a normalized, finality-based receipt for a transaction. Not supported by this module: it always throws; use
+   * `getTransactionReceipt`.
+   *
+   * @param {string} _hash - The transaction's hash.
+   * @returns {Promise<never>} Never returns.
+   * @throws {NotImplementedError} Always.
+   */
   async getTransaction (_hash) {
     throw new NotImplementedError('getTransaction is not supported. Use getTransactionReceipt.')
   }
 
+  /**
+   * Returns a transaction's receipt: its status as the node reports it (received, committed or finalized, with the
+   * outcome).
+   *
+   * @param {string} hash - The transaction's hash, as hex.
+   * @returns {Promise<BlockItemStatus | null>} The node's status for the transaction, or null if the node has none or
+   *   cannot be asked.
+   * @throws {Error} If the hash is not a transaction hash (hex).
+   */
   async getTransactionReceipt (hash) {
     const s = this._sdk
     const client = await this._getClient()
@@ -121,21 +215,36 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     try { return (await client.getBlockItemStatus(h)) ?? null } catch { return null }
   }
 
-  // ---- token operations (PLT and CIS-2) ----
-  //
   // Token identifier convention (the WDK `tokenAddress` / `token` string):
   //   PLT:    "USDT"  or  "plt:USDT"            (a protocol-level token symbol)
   //   CIS-2:  "cis2:<index>:<subindex>:<tokenIdHex>"   e.g. "cis2:1234:0:" or
   //           "cis2:1234:0:01"  (tokenIdHex may be empty for single-token contracts)
   // All amounts are in the token's base units (integer bigint).
 
-  /** Balance of a PLT or CIS-2 token for this account, in base units. */
+  /**
+   * Returns the account balance for a specific token: a protocol-level token (PLT) or a CIS-2 token.
+   *
+   * @param {string} tokenAddress - The token: a PLT symbol ('TN' or 'plt:TN') or a CIS-2 token
+   *   ('cis2:<index>:<subindex>:<tokenIdHex>').
+   * @returns {Promise<bigint>} The token balance, in the token's base units.
+   * @throws {Error} If the token identifier cannot be read, the token does not exist, or the node cannot be asked.
+   */
   async getTokenBalance (tokenAddress) {
     const ref = parseTokenRef(tokenAddress)
     return ref.kind === 'cis2' ? this._cis2Balance(ref) : this._pltBalance(ref)
   }
 
-  /** Estimate the fee of a PLT or CIS-2 token transfer. */
+  /**
+   * Quotes the costs of a transfer operation: the fee of a PLT or CIS-2 transfer, including the base cost. For CIS-2, the
+   * contract's transfer is dry-run on the node first. Nothing is sent.
+   *
+   * @param {TransferOptions} options - The transfer's options: the token (as `getTokenBalance` takes it), the recipient's
+   *   Base58 address and the amount in the token's base units.
+   * @returns {Promise<Omit<TransferResult, 'hash'>>} The transfer's fee, in microCCD.
+   * @throws {Error} If a PLT's decimals cannot be determined.
+   * @throws {Error} If the CIS-2 dry run fails (the message has the contract's reason).
+   * @throws {Error} If the token identifier or the recipient cannot be read, or the node cannot be asked.
+   */
   async quoteTransfer ({ token, recipient, amount }) {
     const ref = parseTokenRef(token)
     return ref.kind === 'cis2'
@@ -144,12 +253,15 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
   }
 
   /**
-   * Read a CIS-2 token's descriptive metadata (name, symbol, decimals, ...).
-   * Per the CIS-2 standard the contract stores only a metadata *URL* on-chain;
-   * the human-readable fields live in the JSON document at that URL. Tokens are
-   * identified by (contract, tokenId), not by their potentially shared name or symbol.
-   * @param {string} tokenAddress  a "cis2:<index>:<subindex>:<tokenIdHex>" ref
-   * @returns {Promise<{url: string, metadata: object | null}>}
+   * Returns a CIS-2 token's metadata. The token's contract publishes only a metadata URL on chain; the descriptive
+   * fields (name, symbol, decimals …) are in the JSON document at that URL, which is fetched from whatever host the
+   * URL names.
+   *
+   * @see https://proposals.concordium.com/CIS/cis-2.html#token-metadata-json
+   * @param {string} tokenAddress - The CIS-2 token ('cis2:<index>:<subindex>:<tokenIdHex>').
+   * @returns {Promise<Cis2Metadata>} The metadata URL, and the document found there (null if it cannot be fetched).
+   * @throws {NotImplementedError} If the token is a PLT (PLTs have no metadata URL on chain).
+   * @throws {Error} If the contract is not a CIS-2 contract, or the node cannot be asked.
    */
   async getCis2Metadata (tokenAddress) {
     const ref = parseTokenRef(tokenAddress)
@@ -163,8 +275,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     return { url, metadata }
   }
 
-  // ---- PLT (protocol-level token) ----
-
+  /** @private */
   async _pltBalance (ref) {
     const s = this._sdk
     const client = await this._getClient()
@@ -174,6 +285,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     return bal ? BigInt(bal.value) : 0n
   }
 
+  /** @private */
   async _pltQuoteTransfer (ref, recipient, amount) {
     const s = this._sdk
     const client = await this._getClient()
@@ -189,8 +301,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     return { fee: BigInt(feeAmount?.microCcdAmount ?? feeAmount?.value ?? feeAmount) }
   }
 
-  // ---- CIS-2 (smart-contract token) ----
-
+  /** @protected */
   async _cis2Contract (ref) {
     const s = this._sdk
     const client = await this._getClient()
@@ -200,6 +311,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     return s.CIS2Contract.create(client, addr)
   }
 
+  /** @private */
   async _cis2Balance (ref) {
     const s = this._sdk
     const contract = await this._cis2Contract(ref)
@@ -208,6 +320,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     return BigInt(bal)
   }
 
+  /** @private */
   async _cis2QuoteTransfer (ref, recipient, amount) {
     const s = this._sdk
     const client = await this._getClient()
@@ -239,7 +352,14 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
   }
 }
 
-/** Classify a token identifier string as PLT or CIS-2 (see convention above). */
+/**
+ * Reads a token identifier: a PLT by its symbol ('TN' or 'plt:TN'), or a CIS-2 token as
+ * 'cis2:<index>:<subindex>:<tokenIdHex>'.
+ *
+ * @param {string} ref - The token identifier.
+ * @returns {TokenRef} What the identifier names.
+ * @throws {SyntaxError} If a CIS-2 identifier's index or subindex is not a whole number.
+ */
 export function parseTokenRef (ref) {
   const str = String(ref).trim()
   if (str.toLowerCase().startsWith('cis2:')) {
@@ -255,7 +375,12 @@ export function parseTokenRef (ref) {
   return { kind: 'plt', symbol }
 }
 
-/** Best-effort lookup of a PLT's decimals from the Token instance. */
+/**
+ * Returns a PLT's number of decimals, from the token's information as Concordium's SDK gives it.
+ *
+ * @param {PltToken} tok - The token, as Concordium's SDK returns it (`Token.fromId`).
+ * @returns {number | undefined} The token's decimals, or undefined if its information has none.
+ */
 export function tokenDecimals (tok) {
   return tok?.info?.decimals ??
     tok?.info?.state?.decimals ??
