@@ -62,7 +62,8 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
 - [x] **Disposal is tested through both the manager and the account** (`test/unit/dispose.test.mjs`: the seed is
   zeroed and dropped; an account keeps its public key and loses its private key; accounts cannot be got after
   disposal, and the node is not contacted; a disposed account's signing throws `DisposalError`, Tether's error for
-  this). A read-only account holds no keys.
+  this). A read-only account holds no keys. To zero the seed, the manager clears the base class's `_seed`, as the base
+  keeps the seed after `dispose()`: a dependency on the base's private field, kept until the base clears it itself.
 - [x] **`wdk-review-jsdocs`, `wdk-review-dts` and `wdk-review-tests`: run, and their findings fixed where the fix
   changes no code.** Tether's three review skills
   ([tetherto/wdk-agent-skills](https://github.com/tetherto/wdk-agent-skills) at `2ade671`), applied by hand:
@@ -78,10 +79,6 @@ numbers (M1–M7) are those of Tether's `wdk-review-module` skill
     message), one method per test.
 
   What the skills ask that is not done, and why:
-  - Type-checking the JSDoc against the code (`tsc --checkJs`) leaves 16 errors, all in the code, not the comments:
-    fallbacks for shapes older versions of Concordium's SDK returned (`.value`, `moduleState`, `tokenId`), a sponsored
-    transaction's type as the SDK declares it, and the manager clearing the base class's private `_seed` (the base
-    keeps the seed after `dispose()`). Changing them changes code.
   - Tests inject a fake node by setting the account's `_getClient` (the test rules ask for module mocking instead):
     Node 18, in the CI matrix, has no module mocking.
   - The signed CCD transfer's signature cannot be written into the test: the transaction carries an expiry time, and
