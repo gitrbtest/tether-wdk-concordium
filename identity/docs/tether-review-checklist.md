@@ -7,7 +7,7 @@ each item. The rule numbers (M1–M25)
 are those of Tether's `wdk-review-module` skill ([tetherto/wdk-agent-skills](https://github.com/tetherto/wdk-agent-skills),
 commit 2ade671).
 
-**One condition first.** The module is built for WDK's identity interface (`IdentityManager`, `IdentityProtocol`,
+**One condition first.** The module is built for the identity interface proposed for WDK (`IdentityManager`, `IdentityProtocol`,
 `registerIdentity`, `registerIdentityProtocol`), which is a proposal to Tether, not yet in Tether's published packages:
 [wdk fork](https://github.com/gitrbtest/wdk/tree/feature/identity),
 [wdk-wallet fork](https://github.com/gitrbtest/wdk-wallet/tree/feature/identity). Tether's module types today are
@@ -44,7 +44,7 @@ type. Everything below was checked against the proposal's forks.
 
 - [x] **`npm test` passes**: 303 tests, none `todo`. Every public method has tests; every method's `DisposalError` is
   tested (one test calls all 14 after `dispose()`); the errors each method documents are tested (identity, account,
-  recovery, proof and storage errors, by WDK's `reason` and Concordium's `concordiumReason`).
+  recovery, proof and storage errors, by the proposed `reason` and Concordium's `concordiumReason`).
 - [x] **The main flow runs end to end through Core and a real WDK wallet package, live** (testnet; Concordium's chain
   cannot run on a fork): `npm run example:wdk-identity`, through `@tetherto/wdk` with `registerWallet`
   (`@concordium/wdk-wallet-concordium`) and `registerIdentity` / `registerIdentityProtocol`: identity 11 issued by
@@ -95,8 +95,8 @@ type. Everything below was checked against the proposal's forks.
 | M2 One copy of `@tetherto/wdk-wallet` | one copy (packed install); no range yet (above) | `npm ls` |
 | M3 Keep failures distinct | pass | Every error a caller can see is a WDK error: `ValueError` (input, configuration), `DisposalError`, `IdentityError` and the module's errors that extend it (identity, account, recovery, proof, storage), each with `@throws`. A node that cannot be asked is `IdentityError` `CHAIN_ERROR` (reading the network's parameters or the chain's record of providers), or the step's own error with `concordiumReason` `node` (accounts, recovery, proofs). The only plain `Error`s left are thrown and caught inside the module. Every place that catches an error or returns an empty result (59 in `src/`, checked one by one on 28 Nov) either passes the failure on or gives a real answer: `false` / `absent` only for the node's "not found", recovery's `null` only for the provider's HTTP 404, the proofs' `[]` for "no account can answer", and the website side's explicit refusals (a technical fault there is a refusal: it fails closed). **One deliberate exception:** on a phone, where the plug-in says it cannot check proofs, the provider's signature on an incoming identity is not checked, and the check reports it genuine. Concordium's own phone wallets do not check it either; a forged or changed identity is still refused, by the chain when an account is created from it and by websites when they check a proof. The README says so ("One step has no native version"). |
 | M4 Never lose a transaction | pass | Two places send a transaction: `createAccount` (the credential) and `requestFor` (the website's anchor). In both, the transaction's hash is known before it is sent, and every error from then on carries it (`AccountCreationError.transactionHash`, `ProofError.transactionHash`). A refusal by the node (`rejected`, `anchor-failed`: nothing sent) is distinct from `outcome-unknown` (sent, or a send that failed without saying whether it arrived, then not seen final: look it up before sending again) and, for accounts, `timeout` and `cancelled`; `node` means that nothing was sent. An anchor rejected on chain (its fee paid) names its hash. On testnet, a real anchor sent through `requestFor` whose wait was made to fail gave `outcome-unknown` with the hash the node returned (`5b157f5ea0e103a12f4474b206fe68ad195bf020a497827d96ca0b97c99d33ae`), which the chain shows finalized; `createAccount` waits for its account by the hash it works out before sending, so each live account creation checks that hash. |
-| M5 Add, don't redefine | pass | Every `IdentityManager` / `IdentityProtocol` method keeps its meaning and return shape; results add Concordium fields (`kind`, `maxAccounts`, `created`, `transactionHash`). The base class's `@throws` for `getProviders` and `recover` was aligned with `IdentityError` in the proposal's fork. The Concordium-only methods add what the proposed interface does not have (one identity by number, a recovery that reports problems, account searches); none duplicates a WDK method, and all take the identity first, as WDK's do. |
-| M6 Export what callers need | pass | `index.js` and `types/`: the classes, the errors, WDK's `IdentityError` / `IdentityErrorReason` and parent types re-exported. |
+| M5 Add, don't redefine | pass | Every `IdentityManager` / `IdentityProtocol` method keeps its meaning and return shape; results add Concordium fields (`kind`, `maxAccounts`, `created`, `transactionHash`). The base class's `@throws` for `getProviders` and `recover` was aligned with `IdentityError` in the proposal's fork. The Concordium-only methods add what the proposed interface does not have (one identity by number, a recovery that reports problems, account searches); none duplicates a WDK method, and all take the identity first, as the proposed interface's do. |
+| M6 Export what callers need | pass | `index.js` and `types/`: the classes, the errors, the proposed `IdentityError` / `IdentityErrorReason` and parent types re-exported. |
 | M7 Secrets and logs to the host | pass | No `console` in `src`, `index.js`, `bare.js`; the README says what the module contacts (the identity providers and the wallet's own node). |
 
 ## Companion skills (M21)
@@ -105,7 +105,7 @@ type. Everything below was checked against the proposal's forks.
   they compile with `tsc --strict`; the public types are exported from `index.js` and `types/`, with the base package's
   types the API uses (`IdentityReference`, `VerificationStart` …); the errors are exported from both; no internal types
   are declared (the errors' constructor options stay internal: apps receive the errors, never make them); the
-  interfaces and abstract classes are WDK's. The declarations follow the code's current API: `getProviders` with
+  interfaces and abstract classes are the proposal's. The declarations follow the code's current API: `getProviders` with
   `kind`, `ProofError.transactionHash`, the `outcome-unknown` reason.
 - **wdk-review-jsdocs**: run on this code, and its findings fixed in the comments; the code of every file is unchanged
   (a comparison of each file's syntax tree before and after, which does not include comments, shows the same code).

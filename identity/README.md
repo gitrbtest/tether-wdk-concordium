@@ -17,8 +17,8 @@ own seed, without the Concordium ID App:
 Accounts created this way are then used through `@concordium/wdk-wallet-concordium`
 like any other account.
 
-It is a WDK module: `IdentityManagerConcordium` extends WDK's `IdentityManager` and `IdentityProtocolConcordium`
-extends WDK's `IdentityProtocol`, so a WDK app registers it next to the Concordium wallet and WDK gives it the seed:
+It is a WDK module: `IdentityManagerConcordium` extends the proposed `IdentityManager` and `IdentityProtocolConcordium`
+extends the proposed `IdentityProtocol`, so a WDK app registers it next to the Concordium wallet and WDK gives it the seed:
 
 ```js
 import WDK from '@tetherto/wdk';
@@ -35,7 +35,7 @@ const wdk = new WDK(seedPhrase)
 const identities = wdk.getIdentity('concordium');           // this module's IdentityManagerConcordium
 ```
 
-> **WDK's identity interface is a proposal.** `registerIdentity`, `registerIdentityProtocol` and the
+> **The identity interface for WDK is a proposal.** `registerIdentity`, `registerIdentityProtocol` and the
 > `IdentityManager` / `IdentityProtocol` base classes are not in Tether's WDK yet: they are proposed on forks of
 > Tether's packages ([wdk](https://github.com/gitrbtest/wdk/tree/feature/identity),
 > [wdk-wallet](https://github.com/gitrbtest/wdk-wallet/tree/feature/identity)), which this module depends on until
@@ -274,7 +274,7 @@ identity.dispose(); // zero the seed and the collected identity when no longer n
 is issued or refused (by default every 3 seconds, for up to 15 minutes). It
 checks that the issued identity belongs to this seed, provider and identity
 number, and that it is genuine (see below), and keeps it inside the manager for the steps that follow. Only a summary
-(WDK's `IdentitySummary`, plus `maxAccounts`), with no personal data, is returned. Every method that returns an
+(the proposed `IdentitySummary`, plus `maxAccounts`), with no personal data, is returned. Every method that returns an
 identity gives this same summary.
 
 **Only genuine identities are held.** Wherever an identity comes in (collected after verifying, recovered from the provider, imported from the wallet's copy), the package checks, before holding it, that it belongs to this seed phrase and that its provider's signature fits it exactly as it is. Concordium's SDK has no function for that signature alone, so the package builds a tiny proof from the identity locally, stating nothing and sent nowhere, and checks it with Concordium's own verifier against the provider's keys (which are checked against the chain). A forged identity, or one with any detail changed, is refused (`concordiumReason` `not-genuine`) and never held. It takes about a second each time.
@@ -315,7 +315,7 @@ Options for `completeVerification` (its third argument):
 | `intervalMs` | 3000 | time between polls |
 | `signal` | none | an `AbortSignal` to cancel the wait |
 
-**Errors.** When no identity results, an `IdentityIssuanceError` is thrown (a WDK `IdentityError`: its `reason` is
+**Errors.** When no identity results, an `IdentityIssuanceError` is thrown (the proposed `IdentityError`: its `reason` is
 WDK's, `PROVIDER_ERROR` or `VERIFICATION_REJECTED`). Its `concordiumReason` says more precisely why, and its
 `message` includes the provider's own words:
 
@@ -370,7 +370,7 @@ const summary = await identity.importIdentity(await mySecureStorage.get('concord
   seed phrase) erases the identity from the server. Try it: `npm run example:server-keeps-identities` (read-only on
   testnet).
 
-`importIdentity` refuses text it cannot use with `IdentityStorageError` (WDK's `reason`: `IDENTITY_NOT_FOUND`):
+`importIdentity` refuses text it cannot use with `IdentityStorageError` (the proposed `reason`: `IDENTITY_NOT_FOUND`):
 
 | `concordiumReason` | Meaning |
 |---|---|
@@ -434,7 +434,7 @@ The identity itself and the person's details are not sent. It goes to the chain 
 
 ### When it fails
 
-`AccountCreationError` with a `concordiumReason` (WDK's `reason`: `IDENTITY_EXPIRED`, `ACCOUNT_LIMIT_REACHED`,
+`AccountCreationError` with a `concordiumReason` (the proposed `reason`: `IDENTITY_EXPIRED`, `ACCOUNT_LIMIT_REACHED`,
 `INVALID_REQUEST` for an unknown attribute, otherwise `CHAIN_ERROR`):
 
 | `concordiumReason` | Meaning | Sent? |
@@ -465,7 +465,7 @@ garbage collection, as noted in the [storage threat model](docs/storage-format.m
 The seed phrase is the user's backup. The wallet's exported copy of the identity is the everyday one, imported on
 every app start; recovery is for when that copy is gone, for example on a new phone or after the app was reinstalled.
 From the seed alone, the wallet asks the identity provider for the identity it issued, and the chain for the
-identity's accounts. The user verifies nothing again. (WDK's `recover()` gives every identity with its accounts in one
+identity's accounts. The user verifies nothing again. (The proposed `recover()` gives every identity with its accounts in one
 call, and refuses, `PROVIDER_ERROR`, rather than give a shorter list when a provider could not be asked part way.)
 
 How it works, briefly: the seed gives the same keys every time, so the wallet can rebuild the request for
@@ -542,7 +542,7 @@ would otherwise silently reduce some of them to another identity's or account's 
 
 ### When it fails
 
-`IdentityRecoveryError` with a `concordiumReason` (WDK's `reason`: `PROVIDER_ERROR`, `CHAIN_ERROR` for `node`,
+`IdentityRecoveryError` with a `concordiumReason` (the proposed `reason`: `PROVIDER_ERROR`, `CHAIN_ERROR` for `node`,
 `IDENTITY_NOT_FOUND` for `not-yours`). "Not found" is not an error: `recoverIdentity` returns `null`.
 
 | `concordiumReason` | Meaning | What a wallet does |
@@ -728,7 +728,7 @@ comparison, so an answer to another question with the same statements is accepte
 
 ### When it fails
 
-`ProofError` with a `concordiumReason` (WDK's `reason`: `INVALID_REQUEST`, `IDENTITY_NOT_FOUND`, `IDENTITY_EXPIRED`,
+`ProofError` with a `concordiumReason` (the proposed `reason`: `INVALID_REQUEST`, `IDENTITY_NOT_FOUND`, `IDENTITY_EXPIRED`,
 `CHAIN_ERROR` or `CANNOT_PROVE`), thrown when a question cannot be asked or read, an answer cannot be made, or a
 check cannot be done:
 
@@ -887,8 +887,8 @@ catches the return address, keeps the identity in secure storage and creates an 
 
 ## Handling errors
 
-The errors are WDK's: the package's errors (`IdentityProviderError`, `IdentityIssuanceError`, `IdentityRecoveryError`,
-`IdentityStorageError`, `AccountCreationError`, `ProofError`) are WDK `IdentityError`s, whose `reason` is WDK's
+The errors are the proposed interface's: the package's errors (`IdentityProviderError`, `IdentityIssuanceError`, `IdentityRecoveryError`,
+`IdentityStorageError`, `AccountCreationError`, `ProofError`) are the proposed `IdentityError`s, whose `reason` is the proposed interface's
 (`PROVIDER_ERROR`, `VERIFICATION_REJECTED`, `IDENTITY_NOT_FOUND`, `IDENTITY_EXPIRED`, `ACCOUNT_LIMIT_REACHED`,
 `INVALID_REQUEST`, `CANNOT_PROVE`, `CHAIN_ERROR`: the same for every chain), and whose `concordiumReason` is a short
 Concordium code a wallet can act on more precisely; no identity held is an `IdentityError` `IDENTITY_NOT_FOUND`;
@@ -974,7 +974,7 @@ const proof = await account.getIdentityProtocol('concordium-id').prove(question)
 
 Try it: `npm run example:wdk-identity` (the whole journey on testnet, through WDK).
 
-An identity is referred to as `{ providerIndex, identityIndex }`. Errors are WDK's (see
+An identity is referred to as `{ providerIndex, identityIndex }`. Errors are the proposed interface's (see
 [Handling errors](#handling-errors)). Besides the proposed identity interface, the manager has Concordium's own steps (resuming
 after a restart, finding accounts, choosing which account answers a question), as Tether's chain modules add
 chain-specific methods. Explained for reviewers in [docs/wdk-identity.md](docs/wdk-identity.md).
@@ -983,7 +983,7 @@ chain-specific methods. Explained for reviewers in [docs/wdk-identity.md](docs/w
 
 - **Not on Bare yet**, so not inside WDK's React Native kit (its Bare worklet): see [Bare](#bare). In plain React
   Native the module works with Concordium's native cryptography plugged in ([Phones](#phones-plugging-in-faster-cryptography)).
-- **WDK's identity interface is a proposal**: the module depends on the proposal's forks of Tether's packages until
+- **The identity interface for WDK is a proposal**: the module depends on the proposal's forks of Tether's packages until
   Tether publishes it ([Supported WDK versions](#supported-wdk-versions)).
 - **Two copies of `@tetherto/wdk-wallet` with Concordium's wallet module 0.1.0**, which pins 1.0.0-beta.23 exactly
   while WDK Core and this module use 1.0.0-beta.26. Everything works (WDK Core does not check wallets with

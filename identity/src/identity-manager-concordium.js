@@ -30,7 +30,7 @@ import { readCryptography } from './shared/cryptography.js'
  */
 
 /**
- * A provider the user can verify with: WDK's `IdentityProvider`, plus whose identities it issues.
+ * A provider the user can verify with: the proposed `IdentityProvider`, plus whose identities it issues.
  *
  * @typedef {Object} ConcordiumIdentityProvider
  * @property {string} id - The provider's number on the network, as text (as `startVerification` takes it).
@@ -42,7 +42,7 @@ import { readCryptography } from './shared/cryptography.js'
  */
 
 /**
- * An identity's summary: WDK's `IdentitySummary`, plus how many accounts the identity allows. No personal data.
+ * An identity's summary: the proposed `IdentitySummary`, plus how many accounts the identity allows. No personal data.
  *
  * @typedef {Object} ConcordiumIdentitySummary
  * @property {ConcordiumIdentityReference} identity - The identity's reference.

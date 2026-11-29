@@ -36,5 +36,5 @@ export { IdentityProviderError, IdentityIssuanceError, IdentityRecoveryError, Id
 export { describeProofRequest, describeProofContext } from './src/proofs/proof-request.js'
 export { sdkCryptography, CRYPTOGRAPHY_STEPS, UNAVAILABLE as SIGNATURE_CHECK_UNAVAILABLE } from './src/shared/cryptography.js'
 
-// WDK's identity errors, which the module's errors extend: callers need no direct dependency on @tetherto/wdk-wallet.
+// The proposed identity errors, which the module's errors extend: callers need no direct dependency on @tetherto/wdk-wallet.
 export { IdentityError, IdentityErrorReason } from '@tetherto/wdk-wallet/identity'

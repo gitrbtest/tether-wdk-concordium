@@ -226,7 +226,7 @@ test('step 5: an account whose path is not a Concordium path, or no identity man
 //   APP: wdk.getIdentity('concordium').recover()
 //     └─► IdentityManagerConcordium.recoverAll: each provider's recovery address, identity 0, 1, 2 … (a scripted provider
 //         here: identities 0 and 1 of provider 0 exist), then each identity's accounts on the (recorded) node
-//   ◄── WDK's IdentitySummary for each: the reference, the provider, the dates, the accounts' paths and addresses
+//   ◄── the proposed IdentitySummary for each: the reference, the provider, the dates, the accounts' paths and addresses
 
 const HD = sdk.ConcordiumHdWallet.fromSeedPhrase(PHRASE, 'Testnet');
 const providerEntry = (index) => testnetConfig().identityProviders.find((entry) => entry.ipInfo.ipIdentity === index);

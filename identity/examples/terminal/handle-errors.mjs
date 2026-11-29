@@ -122,7 +122,7 @@ async function scene(title, call) {
     console.log('  (no error: this should not happen)');
     process.exitCode = 1;
   } catch (e) {
-    // The identity package's errors carry WDK's reason and Concordium's own (e.g. ACCOUNT_LIMIT_REACHED, max-accounts).
+    // The identity package's errors carry the proposed reason and Concordium's own (e.g. ACCOUNT_LIMIT_REACHED, max-accounts).
     const reasons = [e.reason, e.concordiumReason].filter(Boolean).join(', ');
     console.log(`  ${e.name}${reasons ? ` (${reasons})` : ''}: ${e.message}`);
     console.log(`  → tell the user: "${whatToTellTheUser(e)}"`);

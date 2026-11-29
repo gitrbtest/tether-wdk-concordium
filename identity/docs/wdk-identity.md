@@ -26,12 +26,12 @@ the work itself):
 - **The WDK classes are the module.** The main entry exports `IdentityManagerConcordium` (also as the default export)
   and `IdentityProtocolConcordium`. The manager does the work itself, with the module's internal parts (issuance,
   account creation, recovery, proofs, storage); there is no other public class behind it.
-- **WDK's errors, directly.** The module's errors (`IdentityIssuanceError`, `AccountCreationError`, `ProofError`, …)
-  extend WDK's `IdentityError`: `reason` is WDK's, and `concordiumReason` says more precisely what happened on
+- **The proposed errors, directly.** The module's errors (`IdentityIssuanceError`, `AccountCreationError`, `ProofError`, …)
+  extend the proposed `IdentityError`: `reason` is the proposed interface's, and `concordiumReason` says more precisely what happened on
   Concordium. No identity held is an `IdentityError` `IDENTITY_NOT_FOUND`; invalid options are `ValueError`; a disposed
   manager throws `DisposalError`. Nothing is translated at the edge.
 - **WDK's seed handling.** The manager's seed is the base class's own copy, erased by `dispose()`.
-- **One summary.** Every method that returns an identity gives WDK's `IdentitySummary` (`{ identity, provider,
+- **One summary.** Every method that returns an identity gives the proposed `IdentitySummary` (`{ identity, provider,
   createdAt, validTo }`), plus Concordium's `maxAccounts`.
 - **`@tetherto/wdk-wallet` is a dependency**, as in Tether's modules (for now, the proposal's fork).
 
@@ -81,7 +81,7 @@ methods do: `recoverIdentity`,
 
 ## Errors
 
-| WDK's `reason` | From (`concordiumReason`) |
+| The proposed `reason` | From (`concordiumReason`) |
 |---|---|
 | `PROVIDER_ERROR` | the provider failed, or could not be asked or used (`provider-error`, `network`; waiting for it: `timeout`, `cancelled`) |
 | `VERIFICATION_REJECTED` | the provider refused (`rejected`), or what came back is not a genuine identity (`not-genuine`) |

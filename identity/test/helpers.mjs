@@ -275,7 +275,7 @@ export async function liveTestnetConfig(overrides = {}) {
   return { ...config, identityProviders: await response.json(), node, ...overrides };
 }
 
-// ─── Identity summaries, as the identity manager gives them (WDK's IdentitySummary, plus maxAccounts) ───────────
+// ─── Identity summaries, as the identity manager gives them (the proposed IdentitySummary, plus maxAccounts) ───────────
 
 /** '202609' (YYYYMM, as Concordium identities give months) → the first moment of that month (UTC). */
 export const monthStart = (yyyymm) => new Date(Date.UTC(Number(yyyymm.slice(0, 4)), Number(yyyymm.slice(4, 6)) - 1, 1));

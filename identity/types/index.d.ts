@@ -63,7 +63,7 @@ export const CONCORDIUM_MAINNET_IDENTITY_CONFIG: Readonly<IdentityConfigPreset>;
 /** Public testnet preset (add identityProviders and node). */
 export const CONCORDIUM_TESTNET_IDENTITY_CONFIG: Readonly<IdentityConfigPreset>;
 
-/** A provider the user can verify with, as getProviders gives it: WDK's IdentityProvider, plus kind. */
+/** A provider the user can verify with, as getProviders gives it: the proposed IdentityProvider, plus kind. */
 export interface ConcordiumIdentityProvider extends WdkIdentityProvider {
   /**
    * 'company' for a provider that issues company identities (Business ID), otherwise 'person'. Inferred from what it
@@ -74,7 +74,7 @@ export interface ConcordiumIdentityProvider extends WdkIdentityProvider {
 }
 
 /**
- * The package's errors are WDK's IdentityError: `reason` is WDK's (the same for every chain), and `concordiumReason`
+ * The package's errors are the proposed IdentityError: `reason` is the proposed interface's (the same for every chain), and `concordiumReason`
  * says more precisely what happened on Concordium.
  */
 
@@ -143,7 +143,7 @@ export class AccountCreationError extends IdentityError {
   detail?: string;
 }
 
-/** What is returned about an identity (WDK's IdentitySummary, plus maxAccounts): no personal data. */
+/** What is returned about an identity (the proposed IdentitySummary, plus maxAccounts): no personal data. */
 export interface IdentitySummary {
   /** The identity's reference, as the other methods take it. */
   identity: IdentityRef;
@@ -544,7 +544,7 @@ export class ProofError extends IdentityError {
   transactionHash?: string;
 }
 
-// ---- WDK's types and errors, re-exported (callers need no direct dependency on @tetherto/wdk-wallet) ----
+// ---- The proposed interface's types and errors, re-exported (callers need no direct dependency on @tetherto/wdk-wallet) ----
 
 export { IdentityError, IdentityErrorReason } from '@tetherto/wdk-wallet/identity';
 export type {
@@ -556,7 +556,7 @@ export type { ProofRequestDescription, ProofRequestAsk } from '@tetherto/wdk-wal
 
 /** A Concordium identity, as the manager's methods refer to it. */
 export type ConcordiumIdentityReference = IdentityRef;
-/** An identity's summary: WDK's IdentitySummary, plus maxAccounts. */
+/** An identity's summary: the proposed IdentitySummary, plus maxAccounts. */
 export type ConcordiumIdentitySummary = IdentitySummary;
 /** An account's path and address. */
 export interface ConcordiumAccountAddress { path: string; address: string }

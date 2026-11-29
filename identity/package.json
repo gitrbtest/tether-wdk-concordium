@@ -2,7 +2,7 @@
   "name": "@concordium/wdk-identity-concordium",
   "version": "0.0.0",
   "private": true,
-  "description": "Concordium's identity module for WDK: an identity manager and an identity protocol for WDK's proposed identity interface. Identity verification with an identity provider, the identity exported as text for the wallet to keep in its own secure storage, account creation and recovery from the wallet's seed, and proving facts to websites.",
+  "description": "Concordium's identity module for WDK: an identity manager and an identity protocol for the identity interface proposed for WDK. Identity verification with an identity provider, the identity exported as text for the wallet to keep in its own secure storage, account creation and recovery from the wallet's seed, and proving facts to websites.",
   "type": "module",
   "main": "index.js",
   "types": "types/index.d.ts",

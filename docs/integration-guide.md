@@ -582,7 +582,7 @@ company with its documents. So it can be tried up to Global FinReg's company pag
 ## 10. Errors in one place
 
 Every error the packages throw has a name, and most have a `reason`: a short code your wallet can act on. The
-identity module's errors are WDK's `IdentityError`: their `reason` is WDK's, the same for every chain (e.g.
+identity module's errors are the proposed `IdentityError`: their `reason` is the proposed interface's, the same for every chain (e.g.
 `IDENTITY_EXPIRED`), and their `concordiumReason` says more precisely what happened on Concordium (e.g.
 `'identity-expired'`). Its `message` is plain English, safe to log and to show to the user (it never contains a
 seed phrase or a key).
@@ -601,7 +601,7 @@ try {
 }
 ```
 
-**Identity module** (`concordiumReason`; WDK's `reason` is in [the module's README](../identity/README.md#handling-errors))
+**Identity module** (`concordiumReason`; the proposed `reason` is in [the module's README](../identity/README.md#handling-errors))
 
 | Error | `concordiumReason` | What to tell the user / do |
 | --- | --- | --- |

@@ -1,7 +1,7 @@
 /**
  * Identity inside WDK (a proposal), end to end on testnet: an app registers Concordium's wallet AND its identity
  * manager with WDK, verifies the user's identity, creates an account from it, gets that account through WDK, and
- * proves "over 18" from it to a shop, all through WDK's proposed identity methods.
+ * proves "over 18" from it to a shop, all through the identity methods proposed for WDK.
  *
  *   npm run example:wdk-identity
  *

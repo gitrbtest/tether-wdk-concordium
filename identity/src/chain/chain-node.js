@@ -30,7 +30,7 @@ export function requireNode (node) {
 }
 
 /**
- * Runs a read from the node; a failure (the node could not be reached, or refused) becomes WDK's IdentityError with
+ * Runs a read from the node; a failure (the node could not be reached, or refused) becomes the proposed IdentityError with
  * reason CHAIN_ERROR, the node's own error as its cause.
  *
  * @param {() => Promise<unknown>} read - The read.

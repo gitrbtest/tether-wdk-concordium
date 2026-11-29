@@ -1,6 +1,6 @@
 import { IdentityError, IdentityErrorReason } from '@tetherto/wdk-wallet/identity'
 
-// The package's errors. Each is a WDK `IdentityError`: its `reason` is WDK's (`IdentityErrorReason`, the same for
+// The package's errors. Each is the proposed `IdentityError`: its `reason` is the proposed interface's (`IdentityErrorReason`, the same for
 // every chain), and `concordiumReason` says more precisely what happened on Concordium (e.g. 'max-accounts').
 
 /**
@@ -58,24 +58,24 @@ import { IdentityError, IdentityErrorReason } from '@tetherto/wdk-wallet/identit
  */
 
 /**
- * WDK's identity error reasons, by name.
+ * The proposed identity error reasons, by name.
  *
  * @type {typeof IdentityErrorReason}
  */
 const R = IdentityErrorReason
 
-/** WDK's reason for a Concordium reason: `map[concordiumReason]`, or `map['*']`. */
+/** The proposed reason for a Concordium reason: `map[concordiumReason]`, or `map['*']`. */
 const wdkReason = (map, concordiumReason) => map[concordiumReason] ?? map['*']
 
-/** WDK's reason for each of IdentityIssuanceError's Concordium reasons. */
+/** The proposed reason for each of IdentityIssuanceError's Concordium reasons. */
 const IDENTITY_ISSUANCE_ERROR_REASONS = {
   rejected: R.VERIFICATION_REJECTED, 'not-genuine': R.VERIFICATION_REJECTED, 'not-yours': R.VERIFICATION_REJECTED, '*': R.PROVIDER_ERROR
 }
 
-/** WDK's reason for each of IdentityRecoveryError's Concordium reasons. */
+/** The proposed reason for each of IdentityRecoveryError's Concordium reasons. */
 const IDENTITY_RECOVERY_ERROR_REASONS = { 'not-yours': R.IDENTITY_NOT_FOUND, node: R.CHAIN_ERROR, '*': R.PROVIDER_ERROR }
 
-/** WDK's reason for each of ProofError's Concordium reasons. */
+/** The proposed reason for each of ProofError's Concordium reasons. */
 const PROOF_ERROR_REASONS = {
   'invalid-request': R.INVALID_REQUEST,
   'unknown-attribute': R.INVALID_REQUEST,
@@ -89,7 +89,7 @@ const PROOF_ERROR_REASONS = {
   '*': R.CANNOT_PROVE
 }
 
-/** WDK's reason for each of AccountCreationError's Concordium reasons. */
+/** The proposed reason for each of AccountCreationError's Concordium reasons. */
 const ACCOUNT_CREATION_ERROR_REASONS = {
   'identity-expired': R.IDENTITY_EXPIRED,
   'max-accounts': R.ACCOUNT_LIMIT_REACHED,
@@ -97,7 +97,7 @@ const ACCOUNT_CREATION_ERROR_REASONS = {
   '*': R.CHAIN_ERROR
 }
 
-/** WDK's reason for each of IdentityStorageError's Concordium reasons. */
+/** The proposed reason for each of IdentityStorageError's Concordium reasons. */
 const IDENTITY_STORAGE_ERROR_REASONS = { '*': R.IDENTITY_NOT_FOUND }
 
 /**

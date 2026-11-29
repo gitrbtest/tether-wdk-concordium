@@ -1,5 +1,5 @@
 // Type-checked by test/unit/1-setup/types.test.mjs: a TypeScript app registers the module with WDK, as the README
-// shows, and catches the module's errors by WDK's reason and Concordium's.
+// shows, and catches the module's errors by the proposed reason and Concordium's.
 import WDK from '@tetherto/wdk';
 import IdentityManagerConcordium, {
   IdentityProtocolConcordium, CONCORDIUM_TESTNET_IDENTITY_CONFIG, AccountCreationError, IdentityErrorReason,
