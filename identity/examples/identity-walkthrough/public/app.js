@@ -47,7 +47,7 @@ const views = {
   start: (s) => openingCard(s),
   'choose-provider': (s) => `
     <section class="card">
-      <p class="eyebrow">Step 1 · Identity · Phase 2</p>
+      <p class="eyebrow">Step 1 · Identity · Identity module</p>
       <h2>Choose your identity provider</h2>
       <p class="note">Identity providers verify a person and issue the identity. These are the ones Concordium's
         testnet publishes; "online" means a request built by this wallet was accepted just now.</p>
@@ -63,7 +63,7 @@ const views = {
 
   verifying: (s) => `
     <section class="card">
-      <p class="eyebrow">Step 2 · Identity · Phase 2</p>
+      <p class="eyebrow">Step 2 · Identity · Identity module</p>
       <h2>Verify your identity</h2>
       <p class="note">The provider's page opened in a new tab: fill in its form there (on testnet, the Concordium
         test provider takes made-up details: press Fill random test values, then Create test identity). <strong>Then come back to this tab:</strong> the provider's tab closes
@@ -76,7 +76,7 @@ const views = {
 
   identity: (s) => `
     <section class="card identity-card">
-      <p class="eyebrow">Step 3 · Identity · Phase 2</p>
+      <p class="eyebrow">Step 3 · Identity · Identity module</p>
       <h2>Your identity ${s.identity.loaded ? 'is imported' : 'is verified'} 🔒</h2>
       <dl class="facts">
         <dt>Issued by</dt><dd>${esc(s.identity.providerName)}</dd>
@@ -101,14 +101,14 @@ const views = {
   account: (s) => `
     ${accountCard(s)}
     <section class="card">
-      <p class="eyebrow">Step 5 · Using the account: the WDK wallet module · Phase 1</p>
+      <p class="eyebrow">Step 5 · Using the account · Wallet module</p>
       <h2>Receive</h2>
       ${s.funding === 'none' ? `
         <p class="note">No funding account is configured. Send some testnet CCD to this address from any testnet wallet;
           this page notices when it arrives.</p>
         <p class="address">${esc(s.account.address)}</p>` : `
         <p class="note">The new account is handed to our Concordium module for Tether's WDK
-          (<code>@concordium/wdk-wallet-concordium</code>, Phase 1) with
+          (<code>@concordium/wdk-wallet-concordium</code>) with
           <code>getAccountByPath('${esc(s.account.path)}')</code>. Then it receives CCD, a protocol-level token (TN)
           and a CIS-2 token:</p>
         <dl class="facts">
@@ -125,10 +125,10 @@ const views = {
   funded: (s) => `
     ${accountCard(s)}
     <section class="card">
-      <p class="eyebrow">Step 5 · Using the account: the WDK wallet module · Phase 1</p>
+      <p class="eyebrow">Step 5 · Using the account · Wallet module</p>
       <h2>Balances</h2>
       ${balancesTable(s.balances)}
-      <p class="note">Read through the WDK wallet module (Phase 1) from the testnet node. CIS-2 tokens live in a smart contract:
+      <p class="note">Read through the WDK wallet module from the testnet node. CIS-2 tokens live in a smart contract:
         CCDScan shows them under the account's <strong>Tokens</strong> section, not in its transaction list.</p>
     </section>
     ${sendCard(s)}
@@ -153,7 +153,7 @@ function storageCard(s) {
       </dl>` : '';
   return `
     <section class="card storage-card">
-      <p class="eyebrow">Step 3b · What the wallet keeps · Phase 2</p>
+      <p class="eyebrow">Step 3b · What the wallet keeps · Identity module</p>
       <h2>Your identity, kept by the wallet</h2>
       <p class="note">The package stores nothing. It hands the identity to the wallet as plain text, and the wallet keeps it
         in its secure storage, as it keeps the seed phrase. Anyone with the text can read your details, so it is kept like
@@ -195,7 +195,7 @@ function sendCard(s) {
   const q = form.quote;
   return `
     <section class="card send-card">
-      <p class="eyebrow">Step 6 · Send · Phase 1</p>
+      <p class="eyebrow">Step 6 · Send · Wallet module</p>
       <h2>Send</h2>
       <div class="form">
         <label>Token
@@ -241,7 +241,7 @@ function sponsoredCard(s) {
     : party?.before ? `<p class="change">${esc(party.before.plt)} · ${esc(party.before.ccd)}</p>` : '');
   return `
     <section class="card sponsored-card">
-      <p class="eyebrow">Step 6b · Sponsored send · Phase 1</p>
+      <p class="eyebrow">Step 6b · Sponsored send · Wallet module</p>
       <h2>A token sent by an account with no CCD</h2>
       <p class="note">A second account of your identity receives some TN but <strong>no CCD</strong>, so it cannot pay a fee.
         It sends TN to your first account, and a <strong>sponsor</strong> (standing in for the wallet operator) pays the
@@ -262,7 +262,7 @@ function sponsoredCard(s) {
 function accountCard(s) {
   return `
     <section class="card account-card">
-      <p class="eyebrow">Step 4 · Account · Phase 2</p>
+      <p class="eyebrow">Step 4 · Account · Identity module</p>
       <h2>Your ${s.account.created ? 'new ' : ''}account is on chain ✔</h2>
       <dl class="facts">
         <dt>Address</dt><dd class="address">${esc(s.account.address)}</dd>

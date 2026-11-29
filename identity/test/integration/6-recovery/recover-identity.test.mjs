@@ -6,7 +6,7 @@
  *   npm run test:integration
  *
  * The identity is the one recorded in test/fixtures: the public "abandon" test phrase, provider 0, identity
- * index 334563111, issued by the Concordium testnet identity provider in Phase 1. Its account 0 was created
+ * index 334563111, issued by the Concordium testnet identity provider. Its account 0 was created
  * on testnet and is known.
  *
  * Who is who:

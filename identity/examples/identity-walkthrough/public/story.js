@@ -6,14 +6,14 @@ const month = (yyyymm) => `${yyyymm.slice(0, 4)}-${yyyymm.slice(4)}`;
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-// ---- The opening card (Phase 1, and the gap) -------------------------------------------------------------------------------------
+// ---- The opening card (the wallet module, and the gap) -------------------------------------------------------------------------------------
 
 export function openingCard(s) {
   return `
     <section class="card title-card">
       <p class="eyebrow">Tether WDK × Concordium</p>
       <h1>One seed phrase, a complete Concordium wallet</h1>
-      <p class="lead"><strong>Phase 1 brought Concordium into Tether's Wallet Development Kit</strong>, so a WDK wallet works
+      <p class="lead"><strong>The wallet module brought Concordium into Tether's Wallet Development Kit</strong>, so a WDK wallet works
         with Concordium the same way it works with its other chains:</p>
       <ul class="points">
         <li><strong>CCD:</strong> balances, fee quotes, transfers, signing messages</li>
@@ -23,7 +23,7 @@ export function openingCard(s) {
       </ul>
       <p class="lead"><strong>The gap:</strong> on Concordium an account needs a verified identity first, and getting one needed
         the Concordium ID App. So a WDK wallet could <em>use</em> Concordium accounts, but not <em>create</em> them.</p>
-      <p class="lead"><strong>Phase 2 closes that gap.</strong> This page goes from a seed phrase to a verified identity, a new
+      <p class="lead"><strong>The identity module closes that gap.</strong> This page goes from a seed phrase to a verified identity, a new
         account, and tokens moving, inside a WDK wallet, without the ID App.</p>
       <p class="note">Testnet only, with a public test seed. This page runs on your own computer.
         ${s.reuseIdentity ? `(Using the identity kept earlier, ${esc(s.identityIndex)}.)` : ''}</p>
@@ -34,16 +34,16 @@ export function openingCard(s) {
 // ---- One caption per step -----------------------------------------------------------------------------
 
 const CAPTIONS = {
-  'choose-provider': ['Phase 2 · Step 1 of 6', 'Identity providers are the companies that verify a person. The wallet lists the ones Concordium publishes and checks that each one is accepting requests right now.'],
-  verifying: ['Phase 2 · Step 2 of 6', "The wallet builds the identity request from its own seed and opens the provider's page. The person fills in the provider's form there; on testnet, the test provider takes made-up details (Fill random test values, then Create test identity)."],
-  identity: ['Phase 2 · Step 3 of 6', 'The provider issued the identity. The wallet checked it belongs to this seed, and the package handed it over as text for the wallet to keep in its secure storage. The text is not encrypted: it holds your details. Nothing has gone on the blockchain yet.'],
-  account: ['Phase 2 · Step 4 of 6', "An account is created from the identity. The wallet sends proofs, not the identity, and the chain opens the account in seconds: no ID App, no fee. Concordium's own explorer already shows it."],
-  receive: ['Phase 1 · Step 5 of 6', 'Now the Phase 1 module takes over: the new account is handed to it by its path, like any WDK account, and receives CCD, a protocol-level token and a CIS-2 token.'],
-  funded: ['Phase 1 · Step 6 of 6', 'The account is in use: it sends with the fee quoted first, and a second account with no CCD at all sends a token while a sponsor pays the fee.'],
+  'choose-provider': ['Identity module · Step 1 of 6', 'Identity providers are the companies that verify a person. The wallet lists the ones Concordium publishes and checks that each one is accepting requests right now.'],
+  verifying: ['Identity module · Step 2 of 6', "The wallet builds the identity request from its own seed and opens the provider's page. The person fills in the provider's form there; on testnet, the test provider takes made-up details (Fill random test values, then Create test identity)."],
+  identity: ['Identity module · Step 3 of 6', 'The provider issued the identity. The wallet checked it belongs to this seed, and the package handed it over as text for the wallet to keep in its secure storage. The text is not encrypted: it holds your details. Nothing has gone on the blockchain yet.'],
+  account: ['Identity module · Step 4 of 6', "An account is created from the identity. The wallet sends proofs, not the identity, and the chain opens the account in seconds: no ID App, no fee. Concordium's own explorer already shows it."],
+  receive: ['Wallet module · Step 5 of 6', 'Now the wallet module takes over: the new account is handed to it by its path, like any WDK account, and receives CCD, a protocol-level token and a CIS-2 token.'],
+  funded: ['Wallet module · Step 6 of 6', 'The account is in use: it sends with the fee quoted first, and a second account with no CCD at all sends a token while a sponsor pays the fee.'],
 };
 
 // Step 3b (optional): shown on the identity page while the "what the wallet keeps" panel is open.
-const STORAGE_CAPTION = ['Phase 2 · Step 3b', "The package stores nothing. It hands the identity to the wallet as plain text, and the wallet keeps it in its secure storage, as it keeps the seed phrase. Anyone with the text can read your details, so it is kept like a secret."];
+const STORAGE_CAPTION = ['Identity module · Step 3b', "The package stores nothing. It hands the identity to the wallet as plain text, and the wallet keeps it in its secure storage, as it keeps the seed phrase. Anyone with the text can read your details, so it is kept like a secret."];
 
 /** The caption for where the story is: the account page shows step 4, and step 5 once receiving starts. */
 export function captionFor(s) {
@@ -64,11 +64,11 @@ export function closingCard() {
       <h1>What you just saw</h1>
       <p class="lead">From one seed phrase, inside a WDK wallet:</p>
       <ol class="points">
-        <li>a verified identity from an identity provider, without the ID App <span class="phase">Phase 2</span></li>
-        <li>handed to the wallet to keep in its secure storage (not encrypted: it holds your details) <span class="phase">Phase 2</span></li>
-        <li>a new account created from it on chain <span class="phase">Phase 2</span></li>
+        <li>a verified identity from an identity provider, without the ID App <span class="phase">Identity module</span></li>
+        <li>handed to the wallet to keep in its secure storage (not encrypted: it holds your details) <span class="phase">Identity module</span></li>
+        <li>a new account created from it on chain <span class="phase">Identity module</span></li>
         <li>that account receiving and sending CCD, a PLT and a CIS-2 token, and a token sent with the fee paid by a
-          sponsor <span class="phase">Phase 1, through the WDK module</span></li>
+          sponsor <span class="phase">Wallet module</span></li>
       </ol>
       <h2>How it is built</h2>
       <ul class="points">
@@ -155,7 +155,7 @@ export function codeFor(s) {
       // Step 5 once receiving starts (as the caption does); until then, step 4 only.
       if (s.busy === 'receiving') {
         return code('Step 5', [
-          '// Phase 1: the WDK wallet module uses the new account by its path, like any WDK account',
+          '// The WDK wallet module uses the new account by its path, like any WDK account',
           "import WalletManagerConcordium, { CONCORDIUM_TESTNET_CONFIG } from '@concordium/wdk-wallet-concordium';",
           'const wallet = new WalletManagerConcordium(seedPhrase, CONCORDIUM_TESTNET_CONFIG);',
           `const wdkAccount = await wallet.getAccountByPath('${path}');`,

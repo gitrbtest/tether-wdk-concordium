@@ -415,7 +415,7 @@ test('step 6b: the sponsored send can be run again; account 1 is reused, the box
 test('the story: an opening card, a caption for every step, a closing card', async () => {
   const { openingCard, closingCard, captionFor, codeFor, STEPS_WITH_CAPTIONS } = await import('../../../examples/identity-walkthrough/public/story.js');
   const opening = openingCard({ reuseIdentity: false, identityIndex: 5 });
-  for (const words of ['Phase 1 brought Concordium', 'The gap:', 'Phase 2 closes that gap', 'data-action="start"']) assert.ok(opening.includes(words), words);
+  for (const words of ['The wallet module brought Concordium', 'The gap:', 'The identity module closes that gap', 'data-action="start"']) assert.ok(opening.includes(words), words);
   const closing = closingCard();
   for (const words of ['What you just saw', 'How it is built', 'What comes next', 'data-action="restart"']) assert.ok(closing.includes(words), words);
   for (const step of ['choose-provider', 'verifying', 'identity', 'account', 'funded']) {
@@ -506,7 +506,7 @@ test('step 3b: its caption and its "Show the code" panel, with this run\'s value
     step: 'identity', identityIndex: 42, identity: { providerIndex: 0 },
     storage: { kept: { characters: 18600 }, result: { outcome: 'imported', validTo: '202709' } },
   };
-  assert.match(captionFor(run), /Phase 2 · Step 3b/);
+  assert.match(captionFor(run), /Identity module · Step 3b/);
   assert.match(captionFor(run), /stores nothing/);
   assert.match(captionFor(run), /secure storage/);
   assert.match(captionFor({ ...run, storage: null }), /Step 3 of 6/, 'step 3 while the panel is closed');

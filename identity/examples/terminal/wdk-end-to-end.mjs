@@ -156,7 +156,7 @@ if (!FUNDING_SEED || !FUNDING_PATH) {
 
 // Three objects, as a wallet app with a funding source would have:
 // - `identity` (this package): the wallet's identity, and creating accounts from it;
-// - `wallet` (the Phase 1 WDK wallet package, same seed): using those new accounts, i.e. balances, sending, tokens;
+// - `wallet` (the WDK wallet package, same seed): using those new accounts, i.e. balances, sending, tokens;
 // - `funder` (the wallet package, another seed): the funding account that gives the new accounts something to send,
 //   standing in for an exchange or a friend; later it is also the sponsor that pays a fee.
 // The identity provider list: the package does not fetch it. The wallet does (here from the wallet-proxy, once)

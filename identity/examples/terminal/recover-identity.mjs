@@ -48,7 +48,7 @@ const now = new Date();
 
 // The two packages, both given the same seed phrase, as a wallet app on the new phone would:
 // - `identity` (this package) handles identities: getting them back, exporting them to keep, finding their accounts;
-// - `wallet` (the Phase 1 WDK wallet package) uses the accounts: balances, sending, tokens.
+// - `wallet` (the WDK wallet package) uses the accounts: balances, sending, tokens.
 // The identity provider list: the package does not fetch it. The wallet does (here from the wallet-proxy, once)
 // and passes it in; only its shape matters.
 const identityProviders = await (await fetch('https://wallet-proxy.testnet.concordium.com/v2/ip_info')).json();
@@ -105,7 +105,7 @@ try {
   console.log();
 
   // Step 4. Use the accounts, through Tether's WDK. This is the hand-over from the identity package to the
-  // Phase 1 wallet package: getAccountByPath(path) gives an account the wallet can use like any WDK account
+  // The wallet package: getAccountByPath(path) gives an account the wallet can use like any WDK account
   // (balances here; sending and tokens work the same). The balances prove these really are the wallet's
   // accounts, back on a new phone. (`read` just tries again if the testnet node is briefly busy.)
   console.log("4. Hand them to Tether's WDK: the wallet package reads each account by its path");

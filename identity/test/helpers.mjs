@@ -64,7 +64,7 @@ export function walletProxyFetch(network, overrides = {}) {
 
 // ─── Proofs: a wallet holding the recorded identity ─────────────────────────────────────────────────────────────
 
-/** The recorded identity: the public "abandon" test phrase, provider 0, identity 334563111 (testnet, Phase 1). */
+/** The recorded identity: the public "abandon" test phrase, provider 0, identity 334563111 (testnet). */
 export const RECORDED_IDENTITY = { providerIndex: 0, identityIndex: 334563111 };
 const RECORDED_PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECORDED_CODE_URI = 'https://id-service.testnet.concordium.com/api/v1/identity/51cf6074722e6685934b4d06fba5baf0045d1d8130ead5ba7fac04dabff9ba3a';

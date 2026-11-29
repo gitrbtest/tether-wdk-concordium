@@ -969,7 +969,9 @@ await identities.completeVerification(identity, returnedUrl);
 const { path } = await identities.createAccount(identity);
 
 const account = await wdk.getAccountByPath('concordium', path);
-const proof = await account.getIdentityProtocol('concordium-id').prove(question);
+const protocol = account.getIdentityProtocol('concordium-id');
+const asked = await protocol.describeRequest(question);   // { requester, purpose, asks }: the consent screen, in words
+const proof = await protocol.prove(question);             // once the user agrees
 ```
 
 Try it: `npm run example:wdk-identity` (the whole journey on testnet, through WDK).
