@@ -2,7 +2,8 @@
 
 Tether's [Contribute a Module to WDK](https://docs.wdk.tether.io/tools/create-wdk-module/) asks contributors to "copy
 this list into your review request and tick only what you actually ran". This is that list for
-`@concordium/wdk-identity-concordium`, run on 27–28 Nov 2026, with the evidence for each item. The rule numbers (M1–M25)
+`@concordium/wdk-identity-concordium`, run on 28–29 Nov 2026 on commit `66be753` of this branch, with the evidence for
+each item. The rule numbers (M1–M25)
 are those of Tether's `wdk-review-module` skill ([tetherto/wdk-agent-skills](https://github.com/tetherto/wdk-agent-skills),
 commit 2ade671).
 
@@ -24,9 +25,10 @@ type. Everything below was checked against the proposal's forks.
   `@concordium/web-sdk`, `@concordium/rust-bindings`, `@noble/hashes`, `@tetherto/wdk-wallet` (src), `bare-node-runtime`
   (bare.js).
 - [x] **The `npm pack` output installs in a new project with `@tetherto/wdk`, and `npm ls @tetherto/wdk-wallet` shows
-  one version:** `@tetherto/wdk-wallet@1.0.0-beta.26 (gitrbtest/wdk-wallet#4f1b611)`, `deduped` under `@tetherto/wdk`
-  (the proposal's fork). In that install, `registerIdentityProtocol` (which checks `instanceof`) accepts the module's
-  class.
+  one version:** `@tetherto/wdk-wallet@1.0.0-beta.26 (gitrbtest/wdk-wallet#97bc07b)`, `deduped` under `@tetherto/wdk`
+  (the proposal's fork, `#8a559b8`). In that install, through Core: `registerIdentity` and `registerIdentityProtocol`
+  (which checks `instanceof`) accept the module's classes; `getProviders` gives testnet's live list, checked against
+  the chain; the module's errors are the app's `IdentityError` (`instanceof`); `wdk.dispose()` disposes the manager.
 - [ ] **A version range for `@tetherto/wdk-wallet` (M2): not yet.** The dependency is the proposal's fork
   (`github:gitrbtest/wdk-wallet#feature/identity`). Tested on 28 Nov with `^1.0.0-beta.26` instead: with the forked
   `@tetherto/wdk` installed, or with npm `overrides` pointing at the fork, npm shares one copy of the fork and the
@@ -45,19 +47,22 @@ type. Everything below was checked against the proposal's forks.
   recovery, proof and storage errors, by WDK's `reason` and Concordium's `concordiumReason`).
 - [x] **The main flow runs end to end through Core and a real WDK wallet package, live** (testnet; Concordium's chain
   cannot run on a fork): `npm run example:wdk-identity`, through `@tetherto/wdk` with `registerWallet`
-  (`@concordium/wdk-wallet-concordium`) and `registerIdentity` / `registerIdentityProtocol`, 28 Nov 2026, on the final
-  code: identity issued by Concordium's test provider; account `0/9/0` created,
-  `3JFBFuof1CNcddp5x6uJnemQHEBb7oFZcTEriFDGTvW2bge9z3`; read through WDK's `getAccountByPath`; the shop's question
-  anchored, transaction `678d7d596c227b5cfe557a67e8b7fe9ae5bcb1cc4aa18375092a67cc9057242e`; proved from the account with
+  (`@concordium/wdk-wallet-concordium`) and `registerIdentity` / `registerIdentityProtocol`: identity 11 issued by
+  Concordium's test provider; account `0/11/0` created, `3u2MRkdQTaqx4WBuqH44xSVx3ezrM7gzKVnkDBjSdzcAAEwPRV`; read
+  through WDK's `getAccountByPath`; the shop's question anchored, transaction
+  `4f23a68b1fee96661a3f9a27d7e06d5056f87371d7dce7e22f7cd21e83896a82`; proved from the account with
   `account.getIdentityProtocol('concordium-id').prove(question)`; accepted by the shop's check.
-- [x] **Live tests: reads on each network, and a complete write per flow kind on testnet.** Reads:
-  `npm run test:integration` (14 pass, 4 need `WRITE=1`), including both networks' provider lists checked against
-  their chains. Writes on testnet, 27 Nov 2026: an account created (`create-account`, transaction
-  `0d1819b77c1f19b95fa45e1fb291f9d28b3333d2da89af97db7d19242ed66170`); a proof from the identity itself (`age-check`,
-  anchor `3a9e1138ff7307ec4741f5bd15824fe0e940de26961e0827d9b3f4024bdf1c97`, the copy of the answer refused); a proof
-  from an account (above); accounts created and used with the wallet module, including a sponsored transfer
-  (`wdk-end-to-end`, transaction `2da89db8f88da3d356f99a75ded52dc2bb550ccee7e147c269cb2415590d41ed`). Mainnet: reads
-  only; known gap in the README.
+- [x] **Live tests: reads on each network, and a complete write per flow kind on testnet.** `npm run test:integration`
+  with `WRITE=1`: 18 of 18 pass, including both networks' provider lists checked against their chains. Writes: an
+  account created (account 103, `3VD9egSHHMSbhoxQUnb2hB4dVXT64KghCGAxVaaqHnHNohZNHC`, transaction
+  `cd68dd79d758ec79fbdf95eb9c8c4d20fc1e93ffb9d0724f899286c42b38cda5`); a fresh sponsored question recorded, answered
+  from the identity and checked (anchor `030fc7721c65f97cc233b2e4e1ad2f988e30b2c8ac2538f5b3896500d3785e07`); an
+  account question answered from account 0, naming it (anchor
+  `6660e7a0eaf6ce5fd2c55eb898f1a8732ebe65949cb8debfd3ffe6ec2d8cf1be`); the age-check sample (a sponsored question
+  answered once, the copy of the answer refused). And `npm run example:wdk-end-to-end`: accounts `0/7/10` and
+  `0/7/11` created and used through WDK with the wallet module (CCD, TN and CIS-2 received and sent, each fee quoted
+  first), and a sponsored transfer from an account holding no CCD (transaction
+  `ec30d4327fff9e68a02cf1ce5e7f71cec0373f7a21933492060827168d52cc7e`). Mainnet: reads only; known gap in the README.
 - [ ] **The same flow from the packed Bare entry: fails (M19), no waiver.** `npm run test:bare` (Bare 1.39) stops at
   step 1, loading the module, inside Concordium's SDK: `@concordium/web-sdk` 12.0.2 imports `RpcError` by name from
   `@protobuf-ts/runtime-rpc`, which ships only CommonJS, and Bare gives no named exports from CommonJS. Failing
