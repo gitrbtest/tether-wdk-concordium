@@ -410,8 +410,10 @@ const account = await wallet.getAccountByPath(path);
   (`provider/identity/credNumber`), and `path` in the result is exactly what `getAccountByPath` takes.
 - **Nothing about the person is revealed** on the account by default. To show attributes publicly, name
   them: `revealAttributes: ['countryOfResidence']`. Revealed values are public on chain.
-- **Already exists:** if the account is already on chain (for example, created before an app restart), it
-  is returned with `created: false` and nothing is sent. So calling again after a timeout or a crash is safe.
+- **Already exists:** if the account number asked for (`index`) is already on chain (for example, created before an app
+  restart), that account is returned with `created: false` and nothing is sent. So calling again **with the same
+  `index`** after a timeout or a crash is safe. Without `index`, each call takes the next free number, so a second call
+  creates another account once the first one is on chain.
 - **No fee:** creating an account is free on Concordium; the new account starts with a balance of 0.
 
 A runnable example on testnet, using an identity exported by `npm run example:verify-identity`:
@@ -444,14 +446,15 @@ The identity itself and the person's details are not sent. It goes to the chain 
 | `unknown-attribute` | an attribute to reveal is not one the identity holds (`detail` names it) | no |
 | `rejected` | the node refused the credential (nothing sent), or it was finalized without creating the account (`detail` says) | refused: no; finalized: yes |
 | `expired` | the credential was not included on chain before its expiry time | yes |
-| `timeout` | still not final after `timeoutMs` (default 5 minutes); it may still be created: call again | yes |
+| `timeout` | still not final after `timeoutMs` (default 5 minutes); it may still be created: call again with the same `index` | yes |
 | `cancelled` | the wait was cancelled through `signal`; if already sent, it may still be created | maybe |
 | `outcome-unknown` | the credential was sent, or sending it failed without the node refusing it (so it may have arrived), and then the node could not be asked, or answered unexpectedly (`detail` has what it said) | maybe |
 | `node` | the node could not be asked before anything was sent, e.g. whether the account exists (`detail`) | no |
 
 `address` and `transactionHash` (known before the credential is sent) are on the error. For `timeout`,
-`cancelled` and `outcome-unknown`, calling `createAccount` again is the way to find out: it returns the account if
-it was created, and otherwise tries again.
+`cancelled` and `outcome-unknown`, calling `createAccount` again with the same `index` is the way to find out: it returns
+the account if it was created, and otherwise tries again. If no `index` was given, first look for the error's `address`
+with `findAccounts`: calling again without one would create another account if the first was created.
 
 ### Keys
 
