@@ -10,18 +10,18 @@
  * account that hasn't been created yet (rather than a misleading 0).
  */
 
-import { WalletAccountReadOnly, NotImplementedError } from '@tetherto/wdk-wallet';
-import * as sdk from '@concordium/web-sdk';
-import * as plt from '@concordium/web-sdk/plt';
+import { WalletAccountReadOnly, NotImplementedError } from '@tetherto/wdk-wallet'
+import * as sdk from '@concordium/web-sdk'
+import * as plt from '@concordium/web-sdk/plt'
 
 export class AccountNotCreatedError extends Error {
-  constructor(address, { path } = {}) {
-    const account = path === undefined ? (address ?? '(derived)') : `at path "${path}"`;
+  constructor (address, { path } = {}) {
+    const account = path === undefined ? (address ?? '(derived)') : `at path "${path}"`
     super(`Concordium account ${account} does not exist on-chain yet. ` +
-          `It must be created via identity + credential onboarding first.`);
-    this.name = 'AccountNotCreatedError';
-    this.address = address;
-    this.path = path;
+          `It must be created via identity + credential onboarding first.`)
+    this.name = 'AccountNotCreatedError'
+    this.address = address
+    this.path = path
   }
 }
 
@@ -36,120 +36,122 @@ export class TransactionRejectedError extends Error {
    * @param {string} hash    The finalized transaction hash.
    * @param {object} [reason] The SDK RejectReason (a tagged object with a `tag`).
    */
-  constructor(hash, reason) {
-    super(`Transaction ${hash} finalized but was rejected (${reason?.tag ?? 'unknown reason'}).`);
-    this.name = 'TransactionRejectedError';
-    this.hash = hash;
-    this.rejectReason = reason ?? null;
+  constructor (hash, reason) {
+    super(`Transaction ${hash} finalized but was rejected (${reason?.tag ?? 'unknown reason'}).`)
+    this.name = 'TransactionRejectedError'
+    this.hash = hash
+    this.rejectReason = reason ?? null
   }
 }
 
 export default class WalletAccountConcordium extends WalletAccountReadOnly {
-  constructor({ wallet, getClient, getGlobal, fetch: fetchFn = (url, options) => fetch(url, options),
-                network, providerIndex, identityIndex, credNumber, address }) {
-    super(address);                 // base keeps the address (if known up front)
-    this._sdk = sdk;                // the statically-imported @concordium/web-sdk namespace
-    this._wallet = wallet;
-    this._getClient = getClient;
-    this._getGlobal = getGlobal;
-    this._fetch = fetchFn;          // HTTP for CIS-2 metadata; injectable like getClient
-    this._network = network;
-    this._providerIndex = providerIndex;
-    this._identityIndex = identityIndex;
-    this._credNumber = credNumber;
-    this._addr = address || null;   // subclass cache for the derived address
+  constructor ({
+    wallet, getClient, getGlobal, fetch: fetchFn = (url, options) => fetch(url, options),
+    network, providerIndex, identityIndex, credNumber, address
+  }) {
+    super(address) // base keeps the address (if known up front)
+    this._sdk = sdk // the statically-imported @concordium/web-sdk namespace
+    this._wallet = wallet
+    this._getClient = getClient
+    this._getGlobal = getGlobal
+    this._fetch = fetchFn // HTTP for CIS-2 metadata; injectable like getClient
+    this._network = network
+    this._providerIndex = providerIndex
+    this._identityIndex = identityIndex
+    this._credNumber = credNumber
+    this._addr = address || null // subclass cache for the derived address
   }
 
   // ---- IWalletAccount identity ----
 
   /** Whether this account has been disposed. */
-  get disposed() { return this._disposed === true; }
+  get disposed () { return this._disposed === true }
 
   /** Concordium path "provider/identity/cred". */
-  get path() { return `${this._providerIndex}/${this._identityIndex}/${this._credNumber}`; }
+  get path () { return `${this._providerIndex}/${this._identityIndex}/${this._credNumber}` }
 
   /** The account's key pair (Ed25519). */
-  get keyPair() {
-    if (this._disposed) return { publicKey: this._disposedPublicKey, privateKey: null };
+  get keyPair () {
+    if (this._disposed) return { publicKey: this._disposedPublicKey, privateKey: null }
     return {
       publicKey: this._wallet.getAccountPublicKey(this._providerIndex, this._identityIndex, this._credNumber),
-      privateKey: this._wallet.getAccountSigningKey(this._providerIndex, this._identityIndex, this._credNumber),
-    };
+      privateKey: this._wallet.getAccountSigningKey(this._providerIndex, this._identityIndex, this._credNumber)
+    }
   }
 
   // ---- read operations ----
 
   /** Derive and return the Base58 account address. Overrides the base. */
-  async getAddress() {
-    if (this._addr) return this._addr;
-    const global = await this._getGlobal();
-    const onChainCommitmentKey = global?.onChainCommitmentKey ?? global?.value?.onChainCommitmentKey;
+  async getAddress () {
+    if (this._addr) return this._addr
+    const global = await this._getGlobal()
+    const onChainCommitmentKey = global?.onChainCommitmentKey ?? global?.value?.onChainCommitmentKey
     const credId = this._wallet.getCredentialId(
       this._providerIndex, this._identityIndex, this._credNumber, { onChainCommitmentKey }
-    );
+    )
     // getCredentialId returns a Buffer; getAccountAddress takes the hex string.
-    this._addr = this._sdk.getAccountAddress(credId.toString('hex')).toString();
-    return this._addr;
+    this._addr = this._sdk.getAccountAddress(credId.toString('hex')).toString()
+    return this._addr
   }
 
   /** Native CCD balance (microCCD). Throws AccountNotCreatedError if not on-chain. */
-  async getBalance() {
-    return this.getBalanceForAddress(await this.getAddress());
+  async getBalance () {
+    return this.getBalanceForAddress(await this.getAddress())
   }
 
   /** Read the CCD balance of an explicit Base58 address. */
-  async getBalanceForAddress(addressStr) {
-    const client = await this._getClient();
-    const addr = this._sdk.AccountAddress.fromBase58(addressStr);
+  async getBalanceForAddress (addressStr) {
+    const client = await this._getClient()
+    const addr = this._sdk.AccountAddress.fromBase58(addressStr)
     try {
-      const info = await client.getAccountInfo(addr);
-      const micro = info?.accountAmount?.microCcdAmount ?? info?.accountAmount ?? 0n;
-      return BigInt(micro);
+      const info = await client.getAccountInfo(addr)
+      const micro = info?.accountAmount?.microCcdAmount ?? info?.accountAmount ?? 0n
+      return BigInt(micro)
     } catch (e) {
-      if (/not found/i.test(e.message || '')) throw new AccountNotCreatedError(addressStr);
-      throw e;
+      if (/not found/i.test(e.message || '')) throw new AccountNotCreatedError(addressStr)
+      throw e
     }
   }
 
   /** Returns this same instance; signing capabilities are not removed. */
-  async toReadOnlyAccount() { return this; }
+  async toReadOnlyAccount () { return this }
 
   /** Erase key references. The public key is kept: it is not secret, and keyPair stays readable. */
-  dispose() {
-    if (this._disposed) return;
+  dispose () {
+    if (this._disposed) return
     this._disposedPublicKey = this._wallet?.getAccountPublicKey(
-      this._providerIndex, this._identityIndex, this._credNumber) ?? null;
-    this._disposed = true;
-    this._wallet = null;
+      this._providerIndex, this._identityIndex, this._credNumber) ?? null
+    this._disposed = true
+    this._wallet = null
   }
 
   // ---- native CCD transfers ----
 
   /** Build an AccountSigner for this single-credential, single-key account. */
-  _signer() {
+  _signer () {
     const keyHex = Buffer.from(
       this._wallet.getAccountSigningKey(this._providerIndex, this._identityIndex, this._credNumber)
-    ).toString('hex');
-    const s = this._sdk;
-    return s.buildBasicAccountSigner(keyHex);
+    ).toString('hex')
+    const s = this._sdk
+    return s.buildBasicAccountSigner(keyHex)
   }
 
   /** Build an unsigned simple-transfer transaction for { to, value(microCCD) }. */
-  async _buildTransfer({ to, value }) {
-    const s = this._sdk;
-    const client = await this._getClient();
-    const sender = s.AccountAddress.fromBase58(await this.getAddress());
-    const toAddress = s.AccountAddress.fromBase58(to);
-    const { nonce } = await client.getNextAccountNonce(sender);
-    const amount = s.CcdAmount.fromMicroCcd(BigInt(value));
-    const header = { sender, nonce, expiry: s.TransactionExpiry.futureMinutes(60) };
-    return s.Transaction.transfer({ toAddress, amount }).addMetadata(header).build();
+  async _buildTransfer ({ to, value }) {
+    const s = this._sdk
+    const client = await this._getClient()
+    const sender = s.AccountAddress.fromBase58(await this.getAddress())
+    const toAddress = s.AccountAddress.fromBase58(to)
+    const { nonce } = await client.getNextAccountNonce(sender)
+    const amount = s.CcdAmount.fromMicroCcd(BigInt(value))
+    const header = { sender, nonce, expiry: s.TransactionExpiry.futureMinutes(60) }
+    return s.Transaction.transfer({ toAddress, amount }).addMetadata(header).build()
   }
 
   /** Sign a transfer, returning the finalized signed transaction (not broadcast). */
-  async signTransaction(tx) {
-    const transaction = await this._buildTransfer(tx);
-    return this._sdk.Transaction.signAndFinalize(transaction, this._signer());
+  async signTransaction (tx) {
+    const transaction = await this._buildTransfer(tx)
+    return this._sdk.Transaction.signAndFinalize(transaction, this._signer())
   }
 
   /**
@@ -161,17 +163,17 @@ export default class WalletAccountConcordium extends WalletAccountReadOnly {
    * @throws {TransactionRejectedError} If the transaction finalizes in a rejected state.
    * @throws {Error} If the finalized outcome cannot be read.
    */
-  async _awaitFinalized(hash) {
-    const s = this._sdk;
-    const client = await this._getClient();
-    const { summary } = await client.waitForTransactionFinalization(hash);
+  async _awaitFinalized (hash) {
+    const s = this._sdk
+    const client = await this._getClient()
+    const { summary } = await client.waitForTransactionFinalization(hash)
     if (!summary) {
-      throw new Error(`Could not read the finalized outcome of transaction ${hash.toString()}.`);
+      throw new Error(`Could not read the finalized outcome of transaction ${hash.toString()}.`)
     }
     if (s.isRejectTransaction(summary)) {
-      throw new TransactionRejectedError(hash.toString(), s.getTransactionRejectReason(summary));
+      throw new TransactionRejectedError(hash.toString(), s.getTransactionRejectReason(summary))
     }
-    return { hash: hash.toString(), fee: extractFee({ summary }) };
+    return { hash: hash.toString(), fee: extractFee({ summary }) }
   }
 
   /**
@@ -183,13 +185,13 @@ export default class WalletAccountConcordium extends WalletAccountReadOnly {
    * @throws {TransactionRejectedError} If the transaction finalizes in a rejected state.
    * @throws {Error} If the node rejects the submission (e.g. verification/nonce failure).
    */
-  async sendTransaction(tx) {
-    const client = await this._getClient();
-    const isRequest = tx && typeof tx === 'object' && 'to' in tx && 'value' in tx;
-    const signed = isRequest ? await this.signTransaction(tx) : tx;
+  async sendTransaction (tx) {
+    const client = await this._getClient()
+    const isRequest = tx && typeof tx === 'object' && 'to' in tx && 'value' in tx
+    const signed = isRequest ? await this.signTransaction(tx) : tx
 
-    const hash = await client.sendTransaction(signed);
-    return this._awaitFinalized(hash);
+    const hash = await client.sendTransaction(signed)
+    return this._awaitFinalized(hash)
   }
 
   /**
@@ -197,47 +199,46 @@ export default class WalletAccountConcordium extends WalletAccountReadOnly {
    * functions: getEnergyCost(type, payload) then convertEnergyToMicroCcd().
    * @returns {Promise<{fee: bigint}>} fee in microCCD
    */
-  async quoteSendTransaction(tx) {
-    const s = this._sdk;
-    const client = await this._getClient();
+  async quoteSendTransaction (tx) {
+    const s = this._sdk
+    const client = await this._getClient()
     const payload = {
       toAddress: s.AccountAddress.fromBase58(tx.to),
-      amount: s.CcdAmount.fromMicroCcd(BigInt(tx.value)),
-    };
-    const energy = s.getEnergyCost(s.AccountTransactionType.Transfer, payload, 1n);
-    const chainParams = (await client.getBlockChainParameters());
-    const feeAmount = s.convertEnergyToMicroCcd(energy, chainParams?.value ?? chainParams);
-    const fee = BigInt(feeAmount?.microCcdAmount ?? feeAmount?.value ?? feeAmount);
-    return { fee };
+      amount: s.CcdAmount.fromMicroCcd(BigInt(tx.value))
+    }
+    const energy = s.getEnergyCost(s.AccountTransactionType.Transfer, payload, 1n)
+    const chainParams = (await client.getBlockChainParameters())
+    const feeAmount = s.convertEnergyToMicroCcd(energy, chainParams?.value ?? chainParams)
+    const fee = BigInt(feeAmount?.microCcdAmount ?? feeAmount?.value ?? feeAmount)
+    return { fee }
   }
 
   /** Sign an arbitrary message (Ed25519). */
-  async sign(message) {
-    const s = this._sdk;
-    const sender = s.AccountAddress.fromBase58(await this.getAddress());
-    const sig = await s.signMessage(sender, message, this._signer());
-    return JSON.stringify(sig);
+  async sign (message) {
+    const s = this._sdk
+    const sender = s.AccountAddress.fromBase58(await this.getAddress())
+    const sig = await s.signMessage(sender, message, this._signer())
+    return JSON.stringify(sig)
   }
 
   /** Verify a message signature produced by sign(). */
-  async verify(message, signature) {
-    const s = this._sdk;
-    const sender = s.AccountAddress.fromBase58(await this.getAddress());
-    const info = await (await this._getClient()).getAccountInfo(sender);
-    return s.verifyMessageSignature(message, JSON.parse(signature), info);
+  async verify (message, signature) {
+    const s = this._sdk
+    const sender = s.AccountAddress.fromBase58(await this.getAddress())
+    const info = await (await this._getClient()).getAccountInfo(sender)
+    return s.verifyMessageSignature(message, JSON.parse(signature), info)
   }
 
   /** Normalized receipts are unsupported; use getTransactionReceipt. */
-  async getTransaction(_hash) {
-    throw new NotImplementedError('getTransaction is not supported. Use getTransactionReceipt.');
+  async getTransaction (_hash) {
+    throw new NotImplementedError('getTransaction is not supported. Use getTransactionReceipt.')
   }
 
-  async getTransactionReceipt(hash) {
-    const s = this._sdk;
-    const client = await this._getClient();
-    const h = s.TransactionHash.fromHexString(hash);
-    try { return (await client.getBlockItemStatus(h)) ?? null; }
-    catch { return null; }
+  async getTransactionReceipt (hash) {
+    const s = this._sdk
+    const client = await this._getClient()
+    const h = s.TransactionHash.fromHexString(hash)
+    try { return (await client.getBlockItemStatus(h)) ?? null } catch { return null }
   }
 
   // ---- token operations (PLT and CIS-2) ----
@@ -249,9 +250,9 @@ export default class WalletAccountConcordium extends WalletAccountReadOnly {
   // All amounts are in the token's base units (integer bigint).
 
   /** Balance of a PLT or CIS-2 token for this account, in base units. */
-  async getTokenBalance(tokenAddress) {
-    const ref = parseTokenRef(tokenAddress);
-    return ref.kind === 'cis2' ? this._cis2Balance(ref) : this._pltBalance(ref);
+  async getTokenBalance (tokenAddress) {
+    const ref = parseTokenRef(tokenAddress)
+    return ref.kind === 'cis2' ? this._cis2Balance(ref) : this._pltBalance(ref)
   }
 
   /**
@@ -260,19 +261,19 @@ export default class WalletAccountConcordium extends WalletAccountReadOnly {
    * @throws {TransactionRejectedError} If the transfer finalizes in a rejected state.
    * @throws {Error} If token decimals/energy can't be determined, or the node rejects the submission.
    */
-  async transfer({ token, recipient, amount }) {
-    const ref = parseTokenRef(token);
+  async transfer ({ token, recipient, amount }) {
+    const ref = parseTokenRef(token)
     return ref.kind === 'cis2'
       ? this._cis2Transfer(ref, recipient, BigInt(amount))
-      : this._pltTransfer(ref, recipient, BigInt(amount));
+      : this._pltTransfer(ref, recipient, BigInt(amount))
   }
 
   /** Estimate the fee of a PLT or CIS-2 token transfer. */
-  async quoteTransfer({ token, recipient, amount }) {
-    const ref = parseTokenRef(token);
+  async quoteTransfer ({ token, recipient, amount }) {
+    const ref = parseTokenRef(token)
     return ref.kind === 'cis2'
       ? this._cis2QuoteTransfer(ref, recipient, BigInt(amount))
-      : this._pltQuoteTransfer(ref, recipient, BigInt(amount));
+      : this._pltQuoteTransfer(ref, recipient, BigInt(amount))
   }
 
   /**
@@ -283,133 +284,133 @@ export default class WalletAccountConcordium extends WalletAccountReadOnly {
    * @param {string} tokenAddress  a "cis2:<index>:<subindex>:<tokenIdHex>" ref
    * @returns {Promise<{url: string, metadata: object | null}>}
    */
-  async getCis2Metadata(tokenAddress) {
-    const ref = parseTokenRef(tokenAddress);
+  async getCis2Metadata (tokenAddress) {
+    const ref = parseTokenRef(tokenAddress)
     if (ref.kind !== 'cis2') {
-      throw new NotImplementedError('getCis2Metadata: only CIS-2 tokens carry an on-chain metadata URL.');
+      throw new NotImplementedError('getCis2Metadata: only CIS-2 tokens carry an on-chain metadata URL.')
     }
-    const contract = await this._cis2Contract(ref);
-    const { url } = await contract.tokenMetadata(ref.tokenId);
-    let metadata = null;
-    try { metadata = await (await this._fetch(url)).json(); } catch { /* url unreachable / not JSON */ }
-    return { url, metadata };
+    const contract = await this._cis2Contract(ref)
+    const { url } = await contract.tokenMetadata(ref.tokenId)
+    let metadata = null
+    try { metadata = await (await this._fetch(url)).json() } catch { /* url unreachable / not JSON */ }
+    return { url, metadata }
   }
 
   // ---- PLT (protocol-level token) ----
 
-  async _pltBalance(ref) {
-    const s = this._sdk;
-    const client = await this._getClient();
-    const token = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol));
-    const addr = s.AccountAddress.fromBase58(await this.getAddress());
-    const bal = await plt.Token.balanceOf(token, addr);
-    return bal ? BigInt(bal.value) : 0n;
+  async _pltBalance (ref) {
+    const s = this._sdk
+    const client = await this._getClient()
+    const token = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol))
+    const addr = s.AccountAddress.fromBase58(await this.getAddress())
+    const bal = await plt.Token.balanceOf(token, addr)
+    return bal ? BigInt(bal.value) : 0n
   }
 
-  async _pltTransfer(ref, recipient, amount) {
-    const s = this._sdk;
-    const client = await this._getClient();
-    const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol));
-    const sender = s.AccountAddress.fromBase58(await this.getAddress());
-    const recip = s.AccountAddress.fromBase58(recipient);
-    const decimals = tokenDecimals(tok);
+  async _pltTransfer (ref, recipient, amount) {
+    const s = this._sdk
+    const client = await this._getClient()
+    const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol))
+    const sender = s.AccountAddress.fromBase58(await this.getAddress())
+    const recip = s.AccountAddress.fromBase58(recipient)
+    const decimals = tokenDecimals(tok)
     if (decimals == null) {
       throw new Error('transfer: could not determine PLT decimals. token.info keys = [' +
-        Object.keys(tok?.info || {}).join(', ') + ']');
+        Object.keys(tok?.info || {}).join(', ') + ']')
     }
-    const amt = plt.TokenAmount.create(amount, decimals);   // base units, no scaling
+    const amt = plt.TokenAmount.create(amount, decimals) // base units, no scaling
     const hash = await plt.Token.transfer(
       tok, sender, { recipient: recip, amount: amt }, this._signer(),
       undefined, { autoScale: false, validate: true }
-    );
-    return this._awaitFinalized(hash);
+    )
+    return this._awaitFinalized(hash)
   }
 
-  async _pltQuoteTransfer(ref, recipient, amount) {
-    const s = this._sdk;
-    const client = await this._getClient();
-    const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol));
-    const decimals = tokenDecimals(tok);
-    if (decimals == null) throw new Error('quoteTransfer: could not determine PLT decimals.');
-    const amt = plt.TokenAmount.create(amount, decimals);
-    const op = { transfer: { recipient: plt.CborAccountAddress.fromAccountAddress(s.AccountAddress.fromBase58(recipient)), amount: amt } };
-    const payload = plt.createTokenUpdatePayload(plt.TokenId.fromString(ref.symbol), op);
-    const energy = s.getEnergyCost(s.AccountTransactionType.TokenUpdate, payload, 1n);
-    const cp = await client.getBlockChainParameters();
-    const feeAmount = s.convertEnergyToMicroCcd(energy, cp?.value ?? cp);
-    return { fee: BigInt(feeAmount?.microCcdAmount ?? feeAmount?.value ?? feeAmount) };
+  async _pltQuoteTransfer (ref, recipient, amount) {
+    const s = this._sdk
+    const client = await this._getClient()
+    const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol))
+    const decimals = tokenDecimals(tok)
+    if (decimals == null) throw new Error('quoteTransfer: could not determine PLT decimals.')
+    const amt = plt.TokenAmount.create(amount, decimals)
+    const op = { transfer: { recipient: plt.CborAccountAddress.fromAccountAddress(s.AccountAddress.fromBase58(recipient)), amount: amt } }
+    const payload = plt.createTokenUpdatePayload(plt.TokenId.fromString(ref.symbol), op)
+    const energy = s.getEnergyCost(s.AccountTransactionType.TokenUpdate, payload, 1n)
+    const cp = await client.getBlockChainParameters()
+    const feeAmount = s.convertEnergyToMicroCcd(energy, cp?.value ?? cp)
+    return { fee: BigInt(feeAmount?.microCcdAmount ?? feeAmount?.value ?? feeAmount) }
   }
 
   // ---- CIS-2 (smart-contract token) ----
 
-  async _cis2Contract(ref) {
-    const s = this._sdk;
-    const client = await this._getClient();
-    const addr = s.ContractAddress.create(ref.index, ref.subindex);
+  async _cis2Contract (ref) {
+    const s = this._sdk
+    const client = await this._getClient()
+    const addr = s.ContractAddress.create(ref.index, ref.subindex)
     // The main SDK re-exports CIS2Contract (export * from './pub/cis2.js'), so no
     // separate '@concordium/web-sdk/cis2' import is needed.
-    return s.CIS2Contract.create(client, addr);
+    return s.CIS2Contract.create(client, addr)
   }
 
-  async _cis2Balance(ref) {
-    const s = this._sdk;
-    const contract = await this._cis2Contract(ref);
-    const address = s.AccountAddress.fromBase58(await this.getAddress());
-    const bal = await contract.balanceOf({ tokenId: ref.tokenId, address });
-    return BigInt(bal);
+  async _cis2Balance (ref) {
+    const s = this._sdk
+    const contract = await this._cis2Contract(ref)
+    const address = s.AccountAddress.fromBase58(await this.getAddress())
+    const bal = await contract.balanceOf({ tokenId: ref.tokenId, address })
+    return BigInt(bal)
   }
 
-  async _cis2Transfer(ref, recipient, amount) {
-    const s = this._sdk;
-    const contract = await this._cis2Contract(ref);
-    const from = s.AccountAddress.fromBase58(await this.getAddress());
-    const to = s.AccountAddress.fromBase58(recipient);
-    const transfer = { tokenId: ref.tokenId, tokenAmount: amount, from, to };
-    const energy = await this._cis2Energy(contract, from, transfer);
-    const hash = await contract.transfer({ senderAddress: from, energy }, transfer, this._signer());
-    return this._awaitFinalized(hash);
+  async _cis2Transfer (ref, recipient, amount) {
+    const s = this._sdk
+    const contract = await this._cis2Contract(ref)
+    const from = s.AccountAddress.fromBase58(await this.getAddress())
+    const to = s.AccountAddress.fromBase58(recipient)
+    const transfer = { tokenId: ref.tokenId, tokenAmount: amount, from, to }
+    const energy = await this._cis2Energy(contract, from, transfer)
+    const hash = await contract.transfer({ senderAddress: from, energy }, transfer, this._signer())
+    return this._awaitFinalized(hash)
   }
 
   /** Dry-run a CIS-2 transfer to size the max execution energy (+20% headroom). */
-  async _cis2Energy(contract, from, transfer) {
-    const s = this._sdk;
-    const dry = await contract.dryRun.transfer(from, transfer);
+  async _cis2Energy (contract, from, transfer) {
+    const s = this._sdk
+    const dry = await contract.dryRun.transfer(from, transfer)
     if (dry?.tag && dry.tag !== 'success') {
-      throw new Error('CIS-2 transfer dry-run failed: ' + (dry?.reason?.tag ?? JSON.stringify(dry).slice(0, 140)));
+      throw new Error('CIS-2 transfer dry-run failed: ' + (dry?.reason?.tag ?? JSON.stringify(dry).slice(0, 140)))
     }
-    const usedVal = BigInt(dry?.usedEnergy?.value ?? dry?.usedEnergy ?? 0n);
-    const buffered = (usedVal * 12n) / 10n;
-    return s.Energy.create(buffered);
+    const usedVal = BigInt(dry?.usedEnergy?.value ?? dry?.usedEnergy ?? 0n)
+    const buffered = (usedVal * 12n) / 10n
+    return s.Energy.create(buffered)
   }
 
-  async _cis2QuoteTransfer(ref, recipient, amount) {
-    const s = this._sdk;
-    const client = await this._getClient();
-    const contract = await this._cis2Contract(ref);
-    const from = s.AccountAddress.fromBase58(await this.getAddress());
-    const to = s.AccountAddress.fromBase58(recipient);
-    const transfer = { tokenId: ref.tokenId, tokenAmount: amount, from, to };
+  async _cis2QuoteTransfer (ref, recipient, amount) {
+    const s = this._sdk
+    const client = await this._getClient()
+    const contract = await this._cis2Contract(ref)
+    const from = s.AccountAddress.fromBase58(await this.getAddress())
+    const to = s.AccountAddress.fromBase58(recipient)
+    const transfer = { tokenId: ref.tokenId, tokenAmount: amount, from, to }
 
     // The dry-run reports only the contract EXECUTION energy — not the base
     // transaction cost (header + signature + payload size) that is also charged.
-    const dry = await contract.dryRun.transfer(from, transfer);
+    const dry = await contract.dryRun.transfer(from, transfer)
     if (dry?.tag && dry.tag !== 'success') {
-      throw new Error('CIS-2 quote dry-run failed: ' + (dry?.reason?.tag ?? 'see node'));
+      throw new Error('CIS-2 quote dry-run failed: ' + (dry?.reason?.tag ?? 'see node'))
     }
-    const cp = await client.getBlockChainParameters();
+    const cp = await client.getBlockChainParameters()
 
     // Build the same Update transaction (declared energy = the used energy) and
     // price it with getEnergyCost, which adds the base cost. This makes the quote
     // equal what the node actually charges (base + execution), matching the PLT
     // path. Fall back to execution-only if this SDK build lacks the helpers.
-    let energy = dry.usedEnergy;
+    let energy = dry.usedEnergy
     try {
-      const tx = contract.createTransfer({ energy: dry.usedEnergy }, transfer);
-      energy = s.getEnergyCost(s.AccountTransactionType.Update, tx.payload, 1n);
+      const tx = contract.createTransfer({ energy: dry.usedEnergy }, transfer)
+      energy = s.getEnergyCost(s.AccountTransactionType.Update, tx.payload, 1n)
     } catch { /* older SDK: keep execution-only estimate */ }
 
-    const feeAmount = s.convertEnergyToMicroCcd(energy, cp?.value ?? cp);
-    return { fee: BigInt(feeAmount?.microCcdAmount ?? feeAmount?.value ?? feeAmount) };
+    const feeAmount = s.convertEnergyToMicroCcd(energy, cp?.value ?? cp)
+    return { fee: BigInt(feeAmount?.microCcdAmount ?? feeAmount?.value ?? feeAmount) }
   }
 
   // ---- sponsored transactions ----
@@ -439,46 +440,46 @@ export default class WalletAccountConcordium extends WalletAccountReadOnly {
    * @param {{token:string, recipient:string, amount:number|bigint, sponsorAddress:string}} o
    * @returns {Promise<object>} a Transaction.JSON signable object
    */
-  async buildSponsorableTransfer({ token, recipient, amount, sponsorAddress }) {
-    const ref = parseTokenRef(token);
+  async buildSponsorableTransfer ({ token, recipient, amount, sponsorAddress }) {
+    const ref = parseTokenRef(token)
     if (ref.kind !== 'plt') {
-      throw new NotImplementedError('Sponsored transfers currently target PLT tokens (the stablecoin case).');
+      throw new NotImplementedError('Sponsored transfers currently target PLT tokens (the stablecoin case).')
     }
-    const s = this._sdk;
-    const client = await this._getClient();
-    const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol));
-    const decimals = tokenDecimals(tok);
-    if (decimals == null) throw new Error('buildSponsorableTransfer: could not determine PLT decimals.');
-    const amt = plt.TokenAmount.create(BigInt(amount), decimals);
-    const op = { transfer: { recipient: plt.CborAccountAddress.fromAccountAddress(s.AccountAddress.fromBase58(recipient)), amount: amt } };
-    const payload = plt.createTokenUpdatePayload(plt.TokenId.fromString(ref.symbol), op);
-    const sender = s.AccountAddress.fromBase58(await this.getAddress());
-    const { nonce } = await client.getNextAccountNonce(sender);
+    const s = this._sdk
+    const client = await this._getClient()
+    const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol))
+    const decimals = tokenDecimals(tok)
+    if (decimals == null) throw new Error('buildSponsorableTransfer: could not determine PLT decimals.')
+    const amt = plt.TokenAmount.create(BigInt(amount), decimals)
+    const op = { transfer: { recipient: plt.CborAccountAddress.fromAccountAddress(s.AccountAddress.fromBase58(recipient)), amount: amt } }
+    const payload = plt.createTokenUpdatePayload(plt.TokenId.fromString(ref.symbol), op)
+    const sender = s.AccountAddress.fromBase58(await this.getAddress())
+    const { nonce } = await client.getNextAccountNonce(sender)
     const signable = s.Transaction.tokenUpdate(payload)
       .addMetadata({ sender, nonce, expiry: s.TransactionExpiry.futureMinutes(30) })
       .addSponsor(s.AccountAddress.fromBase58(sponsorAddress))
-      .build();
-    return s.Transaction.toJSON(signable);
+      .build()
+    return s.Transaction.toJSON(signable)
   }
 
   /** Scenario 1 — account signs first; result still awaits the sponsor. */
-  async signAsAccountToBeSponsored(transactionJson) {
-    return this._addAccountSignature(transactionJson);
+  async signAsAccountToBeSponsored (transactionJson) {
+    return this._addAccountSignature(transactionJson)
   }
 
   /** Scenario 2 — account signs a sponsor-signed transaction; result is complete. */
-  async signAsAccountPreSponsored(sponsorSignedJson) {
-    return this._addAccountSignature(sponsorSignedJson);
+  async signAsAccountPreSponsored (sponsorSignedJson) {
+    return this._addAccountSignature(sponsorSignedJson)
   }
 
   /** Scenario 3 — sponsor signs first; result still awaits the account. */
-  async signAsSponsorToBeSigned(transactionJson) {
-    return this._addSponsorSignature(transactionJson);
+  async signAsSponsorToBeSigned (transactionJson) {
+    return this._addSponsorSignature(transactionJson)
   }
 
   /** Scenario 4 — sponsor signs an account-signed transaction; result is complete. */
-  async signAsSponsorSigned(accountSignedJson) {
-    return this._addSponsorSignature(accountSignedJson);
+  async signAsSponsorSigned (accountSignedJson) {
+    return this._addSponsorSignature(accountSignedJson)
   }
 
   /**
@@ -487,55 +488,54 @@ export default class WalletAccountConcordium extends WalletAccountReadOnly {
    * @throws {TransactionRejectedError} If the transaction finalizes in a rejected state.
    * @throws {Error} If the node rejects the submission.
    */
-  async submitSponsored(fullySignedJson) {
-    const s = this._sdk;
-    const client = await this._getClient();
-    const finalized = s.Transaction.finalize(s.Transaction.signableFromJSON(fullySignedJson));
-    const hash = await client.sendTransaction(finalized);
-    return this._awaitFinalized(hash);
+  async submitSponsored (fullySignedJson) {
+    const s = this._sdk
+    const client = await this._getClient()
+    const finalized = s.Transaction.finalize(s.Transaction.signableFromJSON(fullySignedJson))
+    const hash = await client.sendTransaction(finalized)
+    return this._awaitFinalized(hash)
   }
 
   // -- internal: add one signature (account or sponsor) to a signable JSON --
-  async _addAccountSignature(json) {
-    const s = this._sdk;
-    const signed = await s.Transaction.sign(s.Transaction.signableFromJSON(json), this._signer());
-    return s.Transaction.toJSON(signed);
+  async _addAccountSignature (json) {
+    const s = this._sdk
+    const signed = await s.Transaction.sign(s.Transaction.signableFromJSON(json), this._signer())
+    return s.Transaction.toJSON(signed)
   }
 
-  async _addSponsorSignature(json) {
-    const s = this._sdk;
-    const sponsored = await s.Transaction.sponsor(s.Transaction.signableFromJSON(json), this._signer());
-    return s.Transaction.toJSON(sponsored);
+  async _addSponsorSignature (json) {
+    const s = this._sdk
+    const sponsored = await s.Transaction.sponsor(s.Transaction.signableFromJSON(json), this._signer())
+    return s.Transaction.toJSON(sponsored)
   }
 }
 
 /** Classify a token identifier string as PLT or CIS-2 (see convention above). */
-export function parseTokenRef(ref) {
-  const str = String(ref).trim();
+export function parseTokenRef (ref) {
+  const str = String(ref).trim()
   if (str.toLowerCase().startsWith('cis2:')) {
-    const parts = str.split(':');            // ["cis2", index, subindex, ...idParts]
+    const parts = str.split(':') // ["cis2", index, subindex, ...idParts]
     return {
       kind: 'cis2',
       index: BigInt(parts[1]),
       subindex: BigInt(parts[2] ?? '0'),
-      tokenId: parts.slice(3).join(':'),     // may be "" for single-token contracts
-    };
+      tokenId: parts.slice(3).join(':') // may be "" for single-token contracts
+    }
   }
-  const symbol = str.toLowerCase().startsWith('plt:') ? str.slice(4) : str;
-  return { kind: 'plt', symbol };
+  const symbol = str.toLowerCase().startsWith('plt:') ? str.slice(4) : str
+  return { kind: 'plt', symbol }
 }
 
 /** Best-effort lookup of a PLT's decimals from the Token instance. */
-function tokenDecimals(tok) {
-  return tok?.info?.decimals
-    ?? tok?.info?.state?.decimals
-    ?? tok?.moduleState?.decimals
-    ?? tok?.info?.moduleState?.decimals;
+function tokenDecimals (tok) {
+  return tok?.info?.decimals ??
+    tok?.info?.state?.decimals ??
+    tok?.moduleState?.decimals ??
+    tok?.info?.moduleState?.decimals
 }
 
 /** Pull the fee (microCCD bigint) out of a finalized transaction status. */
-function extractFee(status) {
-  const cost = status?.summary?.cost ?? status?.cost ?? status?.summary?.energyCost;
-  try { return BigInt(cost?.microCcdAmount ?? cost ?? 0n); } catch { return 0n; }
+function extractFee (status) {
+  const cost = status?.summary?.cost ?? status?.cost ?? status?.summary?.energyCost
+  try { return BigInt(cost?.microCcdAmount ?? cost ?? 0n) } catch { return 0n }
 }
-

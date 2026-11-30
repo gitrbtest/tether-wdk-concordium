@@ -14,10 +14,10 @@
  *   console.log(await account.getAddress(), await account.getBalance())
  */
 
-import WalletManagerConcordium from './src/WalletManagerConcordium.js';
-import WalletAccountConcordium, { AccountNotCreatedError, TransactionRejectedError } from './src/WalletAccountConcordium.js';
+import WalletManagerConcordium from './src/WalletManagerConcordium.js'
+import WalletAccountConcordium, { AccountNotCreatedError, TransactionRejectedError } from './src/WalletAccountConcordium.js'
 
-export { CONCORDIUM_MAINNET_CONFIG, CONCORDIUM_TESTNET_CONFIG } from './src/config.js';
+export { CONCORDIUM_MAINNET_CONFIG, CONCORDIUM_TESTNET_CONFIG } from './src/config.js'
 
-export default WalletManagerConcordium;
-export { WalletManagerConcordium, WalletAccountConcordium, AccountNotCreatedError, TransactionRejectedError };
+export default WalletManagerConcordium
+export { WalletManagerConcordium, WalletAccountConcordium, AccountNotCreatedError, TransactionRejectedError }
