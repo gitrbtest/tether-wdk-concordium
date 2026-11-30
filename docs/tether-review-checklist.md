@@ -5,13 +5,14 @@ this list into your review request and tick only what you actually ran". This is
 `@concordium/wdk-wallet-concordium`, run on 30 Nov 2026 on this branch (the published 0.1.0 plus the changes listed in
 `CHANGELOG.md` under Unreleased), with the evidence for each item. The rule numbers (M1–M25) are those of Tether's
 `wdk-review-module` skill ([tetherto/wdk-agent-skills](https://github.com/tetherto/wdk-agent-skills), commit `2ade671`).
+The identity module in this repository has its own list, `identity/docs/tether-review-checklist.md`.
 
 ## Package
 
 - [x] **The name follows Tether's pattern and is this package's own on npm:** `@concordium/wdk-wallet-concordium`
   (`wdk-wallet-<chain>` under the publisher's scope), published as 0.1.0.
 - [x] **`npm run lint` passes** (`standard`, as Tether's modules use; `bare.js` is left out because standard's parser
-  does not read its import attributes), and **the declarations in `types/` match
+  does not read its import attributes, and `identity/` because it has its own), and **the declarations in `types/` match
   the code**: hand-written, and type-checked with `tsc --strict` (the command in the README, also run by CI).
 - [ ] **Every direct dependency is used: one is not.** `@concordium/web-sdk`, `@tetherto/wdk-wallet` (src) and
   `bare-node-runtime` (bare.js) are used. `@grpc/grpc-js` (1.14.0) is not imported by the module: Concordium's SDK
