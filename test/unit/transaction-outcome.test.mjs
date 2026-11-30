@@ -4,6 +4,7 @@
  *
  *   check ─── too little CCD ────────► TransactionError           (nothing sent, so no hash)
  *   submit ──┬─ node refuses ─────────► the node's error            (nothing sent, so no hash)
+ *            ├─ fails otherwise ──────► TransactionResultUnknownError (hash, cause: it may have arrived)
  *            └─ accepted: hash ─► wait ─┬─ node fails / timeout ─► TransactionResultUnknownError (hash, cause)
  *                                       ├─ no outcome ───────────► TransactionResultUnknownError (hash)
  *                                       ├─ refused on chain ─────► TransactionRejectedError (hash, reason, fee), or, for
@@ -16,6 +17,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import * as sdk from '@concordium/web-sdk'
 import { TransactionError } from '@tetherto/wdk-wallet'
 import { TransactionRejectedError, TransactionResultUnknownError } from '../../index.js'
@@ -123,6 +125,31 @@ test('a transaction the node refuses at submission is the node\'s error: nothing
     dispose()
   }
 })
+
+/** The hash the chain gives a transaction: sha256 of its block item, kind byte included. */
+const hashOf = (signed) => createHash('sha256').update(sdk.Transaction.serializeBlockItem(signed)).digest('hex')
+
+for (const [what, failure] of [
+  ['the connection drops', new sdk.RpcError('Connection dropped', 'UNAVAILABLE')],
+  ['the node takes too long', new sdk.RpcError('Deadline exceeded', 'DEADLINE_EXCEEDED')],
+  ['the node already has it', new sdk.RpcError('Duplicate transaction', 'ALREADY_EXISTS')],
+  ['it fails in an unknown way', new Error('socket hang up')]
+]) {
+  test(`sending fails (${what}): TransactionResultUnknownError with the hash, as it may have arrived`, async () => {
+    const { account, sent, dispose } = await accountWithNode({ submit: async () => { throw failure }, wait: async () => ({}) })
+    try {
+      let thrown
+      await account.sendTransaction({ to: RECIPIENT, value: 1n }).catch((e) => { thrown = e })
+      assert.equal(thrown?.constructor, TransactionResultUnknownError)
+      assert.equal(thrown.hash, hashOf(sent[0]))
+      assert.equal(thrown.cause, failure)
+      assert.equal(thrown.message, `Sending transaction ${thrown.hash} failed (${failure.message}); it may still have reached the node. ` +
+        'Check it with getTransaction before sending again.')
+    } finally {
+      dispose()
+    }
+  })
+}
 
 test('after sending, a node failure while waiting keeps the hash: TransactionResultUnknownError', async () => {
   const unavailable = new sdk.RpcError('Received HTTP status code 502', 'UNAVAILABLE')

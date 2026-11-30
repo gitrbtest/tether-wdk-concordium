@@ -21,6 +21,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import * as sdk from '@concordium/web-sdk'
 import { DisposalError, TransferError, TransactionError, TransactionErrorReason, WdkError } from '@tetherto/wdk-wallet'
 import { ConcordiumTransferError, ConcordiumTransferErrorReason as R, TransactionResultUnknownError } from '../../../index.js'
 import { tokenChain, testAccount, rejection, TEST_ACCOUNT, UPEU_GOVERNANCE } from '../../token-chain.mjs'
@@ -286,3 +288,49 @@ for (const [what, message, call] of [
     }
   })
 }
+
+// Step 3: sending fails without the node refusing it. The transfer may have arrived: the error has its hash.
+test('transfer: the connection drops while sending: TransactionResultUnknownError with the hash', async () => {
+  const node = tokenChain()
+  const dropped = new sdk.RpcError('Connection dropped', 'UNAVAILABLE')
+  node.sendTransaction = async (signed) => { node.sent.push(signed); throw dropped }
+  const { account, dispose } = await testAccount(node)
+  try {
+    let thrown
+    await account.transfer({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1000000n }).catch((e) => { thrown = e })
+    assert.equal(thrown?.constructor, TransactionResultUnknownError)
+    assert.equal(thrown.hash, createHash('sha256').update(sdk.Transaction.serializeBlockItem(node.sent[0])).digest('hex'))
+    assert.equal(thrown.cause, dropped)
+  } finally {
+    dispose()
+  }
+})
+
+test('transfer: refused when sent: the node\'s own error, as nothing was sent', async () => {
+  const node = tokenChain()
+  const refused = new sdk.RpcError('Duplicate nonce', 'INVALID_ARGUMENT')
+  node.sendTransaction = async () => { throw refused }
+  const { account, dispose } = await testAccount(node)
+  try {
+    await assert.rejects(account.transfer({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1000000n }), (e) => e === refused)
+  } finally {
+    dispose()
+  }
+})
+
+test('submitSponsored: the connection drops while sending: TransactionResultUnknownError with the hash', async () => {
+  const node = tokenChain({ accounts: { [UPEU_GOVERNANCE]: { ccd: '50000000000', tokens: [] } } })
+  const dropped = new sdk.RpcError('Connection dropped', 'UNAVAILABLE')
+  node.sendTransaction = async (signed) => { node.sent.push(signed); throw dropped }
+  const { account, dispose } = await testAccount(node)
+  try {
+    const built = await account.buildSponsorableTransfer({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1000000n, sponsorAddress: UPEU_GOVERNANCE })
+    const complete = await account.signAsSponsorSigned(await account.signAsAccountToBeSponsored(built))
+    let thrown
+    await account.submitSponsored(complete).catch((e) => { thrown = e })
+    assert.equal(thrown?.constructor, TransactionResultUnknownError)
+    assert.equal(thrown.hash, createHash('sha256').update(sdk.Transaction.serializeBlockItem(node.sent[0])).digest('hex'))
+  } finally {
+    dispose()
+  }
+})

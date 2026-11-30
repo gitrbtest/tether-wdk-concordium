@@ -772,9 +772,9 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
   }
 
   /** @protected */
-  async _cis2Contract (ref) {
+  async _cis2Contract (ref, connection) {
     const s = this._sdk
-    const client = await this._getClient()
+    const client = connection ?? await this._getClient()
     const addr = s.ContractAddress.create(ref.index, ref.subindex)
     // The main SDK re-exports CIS2Contract (export * from './pub/cis2.js'), so no
     // separate '@concordium/web-sdk/cis2' import is needed.

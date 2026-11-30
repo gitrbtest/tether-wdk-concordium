@@ -53,9 +53,9 @@ export class TransactionRejectedError extends WdkError {
 }
 
 /**
- * The error a transaction is reported with when it was sent, but its result could not be read: the node could not be
- * asked while waiting for it, its answer had no outcome, or the fee of a successful transaction could not be read.
- * The transaction may well be on chain: look it up by its hash (`getTransactionReceipt`) before sending it again.
+ * The error a transaction is reported with when it may be on chain, but its result is not known: sending it failed without
+ * the node refusing it, the node could not be asked while waiting for it, its answer had no outcome, or the fee of a
+ * successful transaction could not be read. Look it up by its hash (`getTransaction`) before sending it again.
  */
 export class TransactionResultUnknownError extends WdkError {
   /**
@@ -72,6 +72,10 @@ export class TransactionResultUnknownError extends WdkError {
     this.hash = hash
   }
 }
+
+// The node's answers that mean it refused the transaction, so nothing was sent. Any other failure (a dropped connection, a
+// timeout, or the node already having it: ALREADY_EXISTS) leaves it open whether the transaction arrived.
+const REFUSED = new Set(['INVALID_ARGUMENT', 'FAILED_PRECONDITION', 3, 9])
 
 /**
  * Returns the error for a transfer the check found problems with: the first problem says it, all are on `reasons`.
@@ -252,6 +256,32 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
     return this._sdk.Transaction.signAndFinalize(transaction, this._signer())
   }
 
+  // The node connection to send with. A transaction's hash is known before it is sent (sha256 of the block item), so if
+  // sending fails without the node refusing it, the error still has the hash: it may have reached the node. Every sending
+  // method sends through here (the SDK's PLT and CIS-2 transfers are given this connection).
+  /** @private */
+  async _sendingClient () {
+    const s = this._sdk
+    const client = await this._getClient()
+    const sendTransaction = async (transaction) => {
+      const id = s.sha256([s.Transaction.serializeBlockItem(transaction)]).toString('hex')
+      try {
+        return await client.sendTransaction(transaction)
+      } catch (cause) {
+        if (REFUSED.has(cause?.code)) throw cause
+        throw new TransactionResultUnknownError(`Sending transaction ${id} failed (${cause?.message ?? cause}); it may still ` +
+          'have reached the node. Check it with getTransaction before sending again.', { hash: id, cause })
+      }
+    }
+    return new Proxy(client, {
+      get: (target, name) => {
+        if (name === 'sendTransaction') return sendTransaction
+        const value = Reflect.get(target, name)
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+    })
+  }
+
   // Waits for a sent transaction to be finalized. Every sending method ends here, once the node has accepted the
   // transaction, so from here on every result and every error carries its hash: a refusal on chain is
   // TransactionRejectedError, and a result that cannot be read is TransactionResultUnknownError.
@@ -295,8 +325,8 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    *   found before sending (for a request), or refused on chain (then it has the `hash` and the `fee` paid).
    * @throws {TransactionRejectedError} If the transaction is finalized but refused on chain for another reason (its fee
    *   was paid).
-   * @throws {TransactionResultUnknownError} If the transaction was sent, but its result could not be read (the
-   *   error has the hash: look it up before sending again).
+   * @throws {TransactionResultUnknownError} If the transaction was sent, or may have been, but its result is not known
+   *   (the error has the hash: look it up before sending again).
    * @throws {Error} If the node refuses the transaction, or cannot be asked, before it is sent (nothing is sent; e.g.
    *   a nonce or signature problem).
    * @throws {DisposalError} If the account has been disposed and the transfer is a request (it needs the key to sign).
@@ -313,7 +343,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
           `(${units(BigInt(tx.value), 6)} plus a fee of ${units(fee, 6)}).`, { reason: TransactionErrorReason.INSUFFICIENT_BALANCE })
       }
     }
-    const client = await this._getClient()
+    const client = await this._sendingClient()
     const signed = isRequest ? await this.signTransaction(tx) : tx
 
     const hash = await client.sendTransaction(signed)
@@ -360,8 +390,8 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @throws {WdkError} If the CIS-2 dry run fails (nothing is sent; the message has the contract's reason).
    * @throws {Error} If the token identifier or recipient cannot be read, or the node refuses the transfer or cannot be
    *   asked before it is sent (nothing is sent).
-   * @throws {TransactionResultUnknownError} If the transaction was sent, but its result could not be read (the
-   *   error has the hash: look it up before sending again).
+   * @throws {TransactionResultUnknownError} If the transaction was sent, or may have been, but its result is not known
+   *   (the error has the hash: look it up before sending again).
    * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async transfer ({ token, recipient, amount }) {
@@ -448,7 +478,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   /** @private */
   async _pltTransfer (ref, recipient, amount) {
     const s = this._sdk
-    const client = await this._getClient()
+    const client = await this._sendingClient()
     const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol))
     const sender = s.AccountAddress.fromBase58(await this.getAddress())
     const recip = s.AccountAddress.fromBase58(recipient)
@@ -468,7 +498,7 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   /** @private */
   async _cis2Transfer (ref, recipient, amount) {
     const s = this._sdk
-    const contract = await this._cis2Contract(ref)
+    const contract = await this._cis2Contract(ref, await this._sendingClient())
     const from = s.AccountAddress.fromBase58(await this.getAddress())
     const to = s.AccountAddress.fromBase58(recipient)
     const transfer = { tokenId: ref.tokenId, tokenAmount: amount, from, to }
@@ -601,14 +631,14 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @returns {Promise<TransactionResult>} The transaction's hash, and the fee, in microCCD.
    * @throws {ConcordiumTransferError} If the chain refused it (the sponsor paid the fee): it has the `hash`, the
    *   `rejectReason` and the `fee` the chain reports.
-   * @throws {TransactionResultUnknownError} If the transaction was sent, but its result could not be read (the
-   *   error has the hash: look it up before sending again).
+   * @throws {TransactionResultUnknownError} If the transaction was sent, or may have been, but its result is not known
+   *   (the error has the hash: look it up before sending again).
    * @throws {Error} If the node refuses the transaction, or cannot be asked, before it is sent (nothing is sent; e.g.
    *   a missing signature).
    */
   async submitSponsored (fullySignedJson) {
     const s = this._sdk
-    const client = await this._getClient()
+    const client = await this._sendingClient()
     const signable = s.Transaction.signableFromJSON(fullySignedJson)
     const finalized = s.Transaction.finalize(signable)
     const hash = await client.sendTransaction(finalized)

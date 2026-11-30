@@ -458,9 +458,9 @@ input (configuration, identity numbers, account paths) is a `ValueError`; an acc
 Once a transaction has been sent, every result and every error has its hash: success returns `{ hash, fee }`; a
 refusal on chain is `ConcordiumTransferError` (tokens), `TransactionError` (too little CCD) or `TransactionRejectedError`
 (anything else), with the `hash` and the `fee` paid; and if the result cannot
-be read (the node cannot be asked while waiting, or its answer is incomplete), `TransactionResultUnknownError`
-(`hash`, `cause`). The transaction may then be on chain: look it up with `getTransactionReceipt(error.hash)` before
-sending it again. An error from a sending method without a hash means nothing was sent (invalid input, or the
+be read (the node cannot be asked while waiting, or its answer is incomplete), or sending failed without the node
+refusing it (the connection dropped), `TransactionResultUnknownError` (`hash`, `cause`). The transaction may then be on
+chain: look it up with `getTransaction(error.hash)` before sending it again. An error from a sending method without a hash means nothing was sent (invalid input, or the
 node refused the transaction). Errors from the node or from Concordium's SDK come through as they are.
 
 ## Security

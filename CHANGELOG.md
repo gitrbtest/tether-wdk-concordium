@@ -32,6 +32,7 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 
 ### Fixed
 
+- A send that fails without the node refusing it (e.g. the connection drops) throws `TransactionResultUnknownError` with the transaction's hash: it may have reached the node. Previously the node client's error came through without a hash.
 - A sent transaction is never lost (Tether's rule M4). Once the node has accepted it, a result that cannot be read throws `TransactionResultUnknownError` (new, extends `WdkError`, with `hash` and `cause`): when the node cannot be asked while waiting for finalization (previously the node's error, without the hash), when its answer has no outcome (previously a plain `Error`), or when a successful transaction's fee cannot be read (previously reported as `fee: 0`). `TransactionRejectedError` also has the `fee` paid.
 - `getTransactionReceipt` returns `null` only when the node does not know the hash; if the node cannot be asked, it throws the node's error. Previously it returned `null` for both, so "unknown" and "node down" looked the same.
 - A CIS-2 quote fails with the error when the transfer cannot be priced; previously it fell back to an execution-only estimate, less than the fee charged (only with an SDK that lacks the pricing helpers).

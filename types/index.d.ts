@@ -248,9 +248,9 @@ export class TransactionRejectedError extends WdkError {
 }
 
 /**
- * The error a transaction is reported with when it was sent, but its result could not be read: the node could not be
- * asked while waiting for it, its answer had no outcome, or the fee of a successful transaction could not be read.
- * The transaction may well be on chain: look it up by its hash (`getTransactionReceipt`) before sending it again.
+ * The error a transaction is reported with when it may be on chain, but its result is not known: sending it failed without
+ * the node refusing it, the node could not be asked while waiting for it, its answer had no outcome, or the fee of a
+ * successful transaction could not be read. Look it up by its hash (`getTransaction`) before sending it again.
  */
 export class TransactionResultUnknownError extends WdkError {
   constructor(message: string, options: { hash: string; cause?: unknown });
