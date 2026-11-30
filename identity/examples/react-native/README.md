@@ -78,16 +78,16 @@ npm run android
 3. `npm run android` builds the app, installs it on the emulator or phone, starts Metro and opens the app. The first
    build takes a few minutes; later ones are quicker.
 
-**The first start is slow (a minute or more).** Concordium's JavaScript SDK carries a large file (its cryptography
+**The first start is slow (it can take five to ten minutes).** Concordium's JavaScript SDK carries a large file (its cryptography
 compiled to plain JavaScript, about 55 MB) that Metro prepares once and the phone then loads. The emulator may say
 *"System UI isn't responding"* meanwhile: tap **Wait**. Later starts are fast. If Metro stops with an out-of-memory
 error, give Node more memory and run it again:
 
 ```bash
-NODE_OPTIONS=--max-old-space-size=8192 npm run android
+NODE_OPTIONS=--max-old-space-size=12288 npm run android
 ```
 
-(Windows PowerShell: `$env:NODE_OPTIONS="--max-old-space-size=8192"; npm run android`.)
+(Windows PowerShell: `$env:NODE_OPTIONS="--max-old-space-size=12288"; npm run android`.)
 
 Leave the terminal open: Metro keeps serving the app while you use it. To start Metro again later without
 rebuilding the app, run `npm start` and open the app on the phone.
