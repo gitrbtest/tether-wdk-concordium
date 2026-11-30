@@ -72,7 +72,7 @@ async function doCreate () {
   const account = await manager.getAccountByPath(`0/${identityIndex}/0`)
   const derived = await account.getAddress()
   console.log('  getAddress():', derived, derived === address ? '✅ matches' : '⚠️  mismatch')
-  await new Promise((r) => setTimeout(r, 12000)) // let it finalize
+  await new Promise((resolve) => setTimeout(resolve, 12000)) // let it finalize
   const bal = await account.getBalanceForAddress(address)
   console.log('  getBalance():', bal.toString(), 'microCCD (0 = created, unfunded)')
 

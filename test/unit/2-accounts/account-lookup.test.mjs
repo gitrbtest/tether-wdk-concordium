@@ -2,8 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as sdk from '@concordium/web-sdk'
-import WalletManagerConcordium, { AccountNotCreatedError, WalletAccountConcordium } from '../../index.js'
-import { CONFIG, TEST_SEED, KNOWN_ADDRESS } from '../helpers.mjs'
+import WalletManagerConcordium, { AccountNotCreatedError, WalletAccountConcordium } from '../../../index.js'
+import { CONFIG, TEST_SEED, KNOWN_ADDRESS } from '../../helpers.mjs'
 
 function setup (t, lookup) {
   const manager = new WalletManagerConcordium(TEST_SEED, CONFIG)

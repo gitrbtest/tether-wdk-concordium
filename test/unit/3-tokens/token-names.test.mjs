@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseTokenRef } from '../../src/WalletAccountConcordium.js'
+import { parseTokenRef } from '../../../src/WalletAccountConcordium.js'
 
 test('a bare symbol and the plt: prefix classify as PLT', () => {
   assert.deepEqual(parseTokenRef('USDT'), { kind: 'plt', symbol: 'USDT' })

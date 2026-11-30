@@ -8,11 +8,14 @@
   "exports": {
     ".": {
       "types": "./types/index.d.ts",
+      "bare": "./bare.js",
       "default": "./index.js"
     }
   },
   "files": [
     "index.js",
+    "SECURITY.md",
+    "bare.js",
     "src",
     "types",
     "README.md",
@@ -27,9 +30,13 @@
     "test:onboard:create": "node test/onboard.mjs create",
     "example:token": "node examples/example-token.mjs",
     "example:sponsored": "node examples/example-sponsored.mjs",
-    "test": "node --test test/unit/*.test.mjs",
-    "test:integration": "node --test test/integration/*.test.mjs",
-    "test:all": "node --test test/unit/*.test.mjs test/integration/*.test.mjs"
+    "example:regulated-token": "node examples/example-regulated-token.mjs",
+    "test": "node scripts/run-tests.mjs test/unit",
+    "test:integration": "node scripts/run-tests.mjs test/integration",
+    "test:all": "node scripts/run-tests.mjs test/unit test/integration",
+    "test:bare": "node node_modules/bare-runtime/bin/bare test/bare/bare-runtime.test.mjs",
+    "lint": "standard",
+    "lint:fix": "standard --fix"
   },
   "repository": {
     "type": "git",
@@ -40,6 +47,8 @@
     "url": "https://github.com/Concordium/tether-wdk-concordium/issues"
   },
   "devDependencies": {
+    "bare": "^1.39.0",
+    "standard": "^17.1.2",
     "typescript": "5.9.3"
   },
   "keywords": [
@@ -53,9 +62,10 @@
   "author": "Concordium",
   "license": "Apache-2.0",
   "dependencies": {
-    "@tetherto/wdk-wallet": "1.0.0-beta.23",
     "@concordium/web-sdk": "12.0.2",
-    "@grpc/grpc-js": "1.14.0"
+    "@grpc/grpc-js": "1.14.0",
+    "@tetherto/wdk-wallet": "^1.0.0-beta.26",
+    "bare-node-runtime": "^1.5.6"
   },
   "engines": {
     "node": ">=18"
@@ -63,5 +73,10 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
+  },
+  "standard": {
+    "ignore": [
+      "bare.js"
+    ]
   }
 }

@@ -24,7 +24,7 @@ const config = {
   ...CONCORDIUM_TESTNET_CONFIG
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function ensureFunded (account, address) {
   let bal = 0n

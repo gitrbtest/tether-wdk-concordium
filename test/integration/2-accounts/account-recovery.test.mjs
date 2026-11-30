@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { makeManager, IDENTITY_COORDINATES, KNOWN_ADDRESS } from './helpers.mjs'
+import { makeManager, IDENTITY_COORDINATES, KNOWN_ADDRESS } from '../helpers.mjs'
 
 test('recoverAccountsForIdentity finds the known account through credential-ID lookup', async () => {
   const m = makeManager()

@@ -203,4 +203,4 @@ function extractCodeUri (arg) {
   return arg // assume a raw code_uri was passed
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))

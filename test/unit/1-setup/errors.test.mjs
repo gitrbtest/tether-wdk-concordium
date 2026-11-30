@@ -5,8 +5,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AccountNotCreatedError } from '../../src/WalletAccountConcordium.js'
-import { makeManager } from '../helpers.mjs'
+import { AccountNotCreatedError } from '../../../src/WalletAccountConcordium.js'
+import { makeManager } from '../../helpers.mjs'
 
 test('getFeeRates throws NotImplementedError (Concordium uses energy-based fees)', async () => {
   const m = makeManager()
