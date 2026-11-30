@@ -11,8 +11,12 @@ import { parseConfig } from './config.js'
 /** @typedef {import('@tetherto/wdk-wallet').TransactionResult} TransactionResult */
 /** @typedef {import('@tetherto/wdk-wallet').TransferOptions} TransferOptions */
 /** @typedef {import('@tetherto/wdk-wallet').TransferResult} TransferResult */
+/** @typedef {typeof import('@concordium/web-sdk')} ConcordiumSdk */
+/** @typedef {import('@concordium/web-sdk').AccountInfo} AccountInfo */
 /** @typedef {import('@concordium/web-sdk').BlockItemStatus} BlockItemStatus */
+/** @typedef {import('@concordium/web-sdk').BlockItemSummary} BlockItemSummary */
 /** @typedef {import('@concordium/web-sdk').ConcordiumGRPCClient} ConcordiumGRPCClient */
+/** @typedef {import('@concordium/web-sdk').CIS2Contract} CIS2Contract */
 /** @typedef {import('@concordium/web-sdk').RejectReason} RejectReason */
 /** @typedef {import('@concordium/web-sdk/plt').Token.Type} PltToken */
 /** @typedef {import('./config.js').WalletManagerConcordiumConfig} WalletManagerConcordiumConfig */
@@ -146,7 +150,8 @@ export class Cis2MetadataError extends WdkError {
  * @typedef {Object} TransferCheck
  * @property {boolean} ok - True if nothing was found that would refuse the transfer.
  * @property {TransferProblem[]} reasons - Every problem found.
- * @property {bigint | null} fee - The fee, in microCCD, when it could be worked out.
+ * @property {bigint | null} fee - The fee, in microCCD, when it could be worked out (for a sponsored transfer, what the
+ *   sponsor would pay).
  */
 
 /**
@@ -228,7 +233,11 @@ export class ConcordiumTransferError extends TransferError {
   }
 }
 
-/** The standard CIS-2 refusals (the contract's reject codes), in plain words. */
+/**
+ * The standard CIS-2 refusals (the contract's reject codes), in plain words.
+ *
+ * @type {Record<number, string>}
+ */
 export const CIS2_REFUSALS = {
   [-42000001]: 'the token id is not known to the contract',
   [-42000002]: 'not enough of the token',
@@ -258,14 +267,34 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    */
   constructor (address, config = {}, { getClient, fetch: fetchFn = (url, options) => fetch(url, options) } = {}) {
     super(address, config)
-    /** @protected */
+    /**
+     * Concordium's SDK.
+     *
+     * @protected
+     * @type {ConcordiumSdk}
+     */
     this._sdk = sdk
-    /** @protected */
+    /**
+     * The HTTP function for CIS-2 metadata documents.
+     *
+     * @protected
+     * @type {typeof fetch}
+     */
     this._fetch = fetchFn
-    /** @protected */
+    /**
+     * The account's Base58 address; null until a full account has worked it out from its keys.
+     *
+     * @protected
+     * @type {string | null}
+     */
     this._addr = address || null
     if (getClient) {
-      /** @protected */
+      /**
+       * Returns the Concordium node client this account uses.
+       *
+       * @protected
+       * @type {() => Promise<ConcordiumGRPCClient>}
+       */
       this._getClient = getClient
     } else {
       const { grpcEndpoint } = parseConfig(config) // validated before any connection is made
@@ -295,6 +324,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    *
    * @returns {Promise<bigint>} The CCD balance, in microCCD.
    * @throws {AccountNotCreatedError} If the account does not exist on chain.
+   * @throws {ProviderError} If the node's answer has no balance.
    * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async getBalance () {
@@ -307,19 +337,21 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @param {string} addressStr - The account's Base58 address.
    * @returns {Promise<bigint>} The CCD balance, in microCCD.
    * @throws {AccountNotCreatedError} If no account exists at that address.
-   * @throws {Error} If the address is not a Base58 account address, or the node cannot be asked.
+   * @throws {ProviderError} If the node's answer has no balance.
+   * @throws {Error} If the address is not a Base58 account address.
+   * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async getBalanceForAddress (addressStr) {
     const client = await this._getClient()
     const addr = this._sdk.AccountAddress.fromBase58(addressStr)
+    let info
     try {
-      const info = await client.getAccountInfo(addr)
-      const micro = info?.accountAmount?.microCcdAmount ?? info?.accountAmount ?? 0n
-      return BigInt(micro)
+      info = await client.getAccountInfo(addr)
     } catch (e) {
-      if (/not found/i.test(e.message || '')) throw new AccountNotCreatedError(addressStr)
+      if (isNotFound(e)) throw new AccountNotCreatedError(addressStr)
       throw e
     }
+    return ccdOf(info)
   }
 
   /**
@@ -328,7 +360,8 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    *
    * @param {Transaction} tx - The transfer: the recipient's Base58 address and the amount in microCCD.
    * @returns {Promise<Omit<TransactionResult, 'hash'>>} The transfer's fee, in microCCD.
-   * @throws {Error} If the recipient is not a Base58 account address, or the node cannot be asked.
+   * @throws {Error} If the recipient is not a Base58 account address.
+   * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async quoteSendTransaction (tx) {
     const s = this._sdk
@@ -350,7 +383,8 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @param {string} message - The original message.
    * @param {string} signature - The signature to verify, as `sign` returns it (JSON text).
    * @returns {Promise<boolean>} True if the signature is valid.
-   * @throws {Error} If the signature is not JSON, or the node cannot be asked for the account's keys.
+   * @throws {SyntaxError} If the signature is not JSON.
+   * @throws {Error} If the node cannot be asked for the account's keys.
    */
   async verify (message, signature) {
     const s = this._sdk
@@ -369,8 +403,8 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
   // waitForTransaction then ends with WDK's TimeoutError.
 
   /**
-   * How often `waitForTransaction` asks, in milliseconds: Concordium makes a block about every 2 seconds. The time budget
-   * stays WDK's.
+   * The default poll cadence for `waitForTransaction`, in milliseconds, applied when the caller doesn't provide an
+   * `interval`: Concordium makes a block about every 2 seconds.
    *
    * @type {number}
    */
@@ -382,7 +416,9 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @param {string} hash - The transaction's hash, as hex.
    * @returns {Promise<ConcordiumTransactionReceipt>} The receipt.
    * @throws {NoSuchElementError} If the node does not know the transaction.
-   * @throws {ProviderError} If the node could not be asked, or its answer is not one it should give.
+   * @throws {ProviderError} If the node cannot be asked.
+   * @throws {ProviderError} If the node's answer cannot be read (an unexpected status, or no outcome or fee).
+   * @throws {ProviderRequiredError} If the account has no node connection.
    * @throws {ValueError} If the hash is not a transaction hash.
    */
   async getTransaction (hash) {
@@ -392,27 +428,35 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
       throw new ValueError('hash must be a transaction hash (64 hex characters).')
     }
     const client = await this._getClient()
-    const askNode = async (question) => {
-      try {
-        return await question()
-      } catch (e) {
-        if (isNotFound(e)) throw new NoSuchElementError(`The node does not know transaction ${hash}.`)
-        throw new ProviderError(`The node could not be asked: ${e?.message ?? e}`, { reason: ProviderErrorReason.NETWORK_ERROR, cause: e })
-      }
+    const couldNotAsk = (e) => new ProviderError(`The node could not be asked: ${e?.message ?? e}`, { reason: ProviderErrorReason.NETWORK_ERROR, cause: e })
+    let status
+    try {
+      status = await client.getBlockItemStatus(transactionHash)
+    } catch (e) {
+      if (isNotFound(e)) throw new NoSuchElementError(`The node does not know transaction ${hash}.`)
+      throw couldNotAsk(e)
     }
-    const status = await askNode(() => client.getBlockItemStatus(transactionHash))
     if (status?.status === 'received' || status?.status === 'committed') return { hash, finality: 'pending' }
     if (status?.status !== 'finalized') {
       throw new ProviderError(`The node gave an unexpected status: ${JSON.stringify(status?.status)}.`, { reason: ProviderErrorReason.INTERNAL_SERVER_ERROR })
     }
     const { blockHash, summary } = status.outcome
-    const info = await askNode(() => client.getBlockInfo(blockHash))
+    const fee = feePaid(summary)
+    if (fee === undefined) {
+      throw new ProviderError(`Transaction ${hash} is final, but the node's answer has no outcome or fee that can be read.`, { reason: ProviderErrorReason.INTERNAL_SERVER_ERROR })
+    }
+    let info
+    try {
+      info = await client.getBlockInfo(blockHash)
+    } catch (e) {
+      throw couldNotAsk(e) // also if the node does not know the block: the transaction itself is known, and final
+    }
     return {
       hash,
       finality: 'final',
       success: !s.isRejectTransaction(summary),
       block: Number(info.blockHeight),
-      fee: feePaid(summary),
+      fee,
       blockHash: s.BlockHash.toHexString(blockHash)
     }
   }
@@ -453,7 +497,9 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @param {string} tokenAddress - The token: a PLT symbol ('TN' or 'plt:TN') or a CIS-2 token
    *   ('cis2:<index>:<subindex>:<tokenIdHex>').
    * @returns {Promise<bigint>} The token balance, in the token's base units.
-   * @throws {Error} If the token identifier cannot be read, the token does not exist, or the node cannot be asked.
+   * @throws {SyntaxError} If the token is a CIS-2 identifier that cannot be read.
+   * @throws {Error} If the token does not exist (the node client's error).
+   * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async getTokenBalance (tokenAddress) {
     const ref = parseTokenRef(tokenAddress)
@@ -469,8 +515,10 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @returns {Promise<Omit<TransferResult, 'hash'>>} The transfer's fee, in microCCD.
    * @throws {WdkError} If a PLT's decimals cannot be determined.
    * @throws {WdkError} If the CIS-2 dry run fails (the message has the contract's reason).
-   * @throws {Error} If the token identifier or the recipient cannot be read, the CIS-2 transfer cannot be priced, or the
-   *   node cannot be asked.
+   * @throws {SyntaxError} If the token is a CIS-2 identifier that cannot be read.
+   * @throws {Error} If the recipient is not a Base58 account address.
+   * @throws {Error} If the CIS-2 transfer cannot be priced.
+   * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async quoteTransfer ({ token, recipient, amount }) {
     const ref = parseTokenRef(token)
@@ -490,7 +538,8 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @throws {NotImplementedError} If the token is a PLT (PLTs have no metadata URL on chain).
    * @throws {Cis2MetadataError} If the metadata server cannot be reached, answers with an HTTP error, or sends
    *   something that is not a JSON object (the error has the URL, and the HTTP status when the server answered).
-   * @throws {Error} If the contract is not a CIS-2 contract, or the node cannot be asked.
+   * @throws {Error} If the contract is not a CIS-2 contract.
+   * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async getCis2Metadata (tokenAddress) {
     const ref = parseTokenRef(tokenAddress)
@@ -535,7 +584,8 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @param {string} tokenAddress - The token: a PLT symbol, or 'cis2:<index>:<subindex>:<tokenIdHex>'.
    * @returns {Promise<TokenRules>} The token's rules.
    * @throws {InvalidTokenError} If there is no such PLT on this network.
-   * @throws {Error} If the token identifier cannot be read, or the node cannot be asked.
+   * @throws {SyntaxError} If the token is a CIS-2 identifier that cannot be read.
+   * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async getTokenRules (tokenAddress) {
     const ref = parseTokenRef(tokenAddress)
@@ -556,7 +606,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
       }
     }
     const tok = await this._pltToken(ref)
-    const m = tok.moduleState ?? {}
+    const m = tok.moduleState
     const governance = m.governanceAccount?.address ?? m.governanceAccount
     return {
       kind: 'plt',
@@ -582,7 +632,9 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @param {string} [address] - The account's Base58 address (default: this account).
    * @returns {Promise<TokenAccountStatus>} The account's standing.
    * @throws {InvalidTokenError} If there is no such PLT on this network.
-   * @throws {Error} If the token identifier or the address cannot be read, or the node cannot be asked.
+   * @throws {SyntaxError} If the token is a CIS-2 identifier that cannot be read.
+   * @throws {Error} If the address is not a Base58 account address.
+   * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async getTokenAccountStatus (tokenAddress, address) {
     const s = this._sdk
@@ -601,7 +653,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
   // An account's standing with a PLT already read, plus its CCD balance (`ccd`, not enumerable).
   /** @private */
   async _pltStanding (tok, who) {
-    const m = tok.moduleState ?? {}
+    const m = tok.moduleState
     const client = await this._getClient()
     let info
     try {
@@ -620,7 +672,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
       onAllowList: m.allowList === true ? memberships.allowList === true : null,
       onDenyList: m.denyList === true ? memberships.denyList === true : null
     }
-    Object.defineProperty(standing, 'ccd', { value: info ? BigInt(info.accountAmount?.microCcdAmount ?? 0n) : 0n })
+    Object.defineProperty(standing, 'ccd', { value: info ? ccdOf(info) : 0n })
     return standing
   }
 
@@ -635,7 +687,10 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
    * @throws {InvalidTokenError} If there is no such PLT on this network.
    * @throws {ValueError} If the recipient (or the sponsor) is not an account address.
    * @throws {WdkError} If a PLT's decimals cannot be determined.
-   * @throws {Error} If the token identifier cannot be read, the transfer cannot be priced, or the node cannot be asked.
+   * @throws {ProviderError} If the node's answer has no CCD balance.
+   * @throws {SyntaxError} If the token is a CIS-2 identifier that cannot be read.
+   * @throws {Error} If the transfer cannot be priced.
+   * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async checkTransfer ({ token, recipient, amount, sponsorAddress } = {}) {
     const R = ConcordiumTransferErrorReason
@@ -655,7 +710,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     let canQuote = value !== null && value > 0n
     if (ref.kind === 'plt') {
       const tok = await this._pltToken(ref)
-      const m = tok.moduleState ?? {}
+      const m = tok.moduleState
       const name = tok.info.id.value
       const decimals = tokenDecimals(tok)
       if (decimals == null) throw new WdkError('checkTransfer: could not determine PLT decimals.')
@@ -691,7 +746,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
         } else {
           const transfer = { tokenId: ref.tokenId, tokenAmount: value, from: s.AccountAddress.fromBase58(sender), to: s.AccountAddress.fromBase58(recipient) }
           const dry = await contract.dryRun.transfer(transfer.from, transfer)
-          if (dry?.tag && dry.tag !== 'success') {
+          if (dry?.tag !== 'success') {
             const code = dry?.reason?.rejectReason ?? dry?.returnValue
             const why = CIS2_REFUSALS[Number(code)] ?? dry?.reason?.tag ?? 'see the node'
             add(R.CONTRACT_REFUSED, `The token's contract would refuse this transfer: ${why}.`)
@@ -704,7 +759,9 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     // The fee, and whether the account that pays it holds enough CCD.
     let fee = null
     if (canQuote && !reasons.some((r) => r.reason === R.RECIPIENT_NOT_FOUND)) {
-      ({ fee } = await this.quoteTransfer({ token, recipient, amount: value }))
+      ({ fee } = ref.kind === 'plt'
+        ? await this._pltQuoteTransfer(ref, recipient, value, sponsorAddress)
+        : await this.quoteTransfer({ token, recipient, amount: value }))
       const payer = sponsorAddress ?? sender
       if (payerCcd === undefined) {
         try {
@@ -756,7 +813,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
   }
 
   /** @private */
-  async _pltQuoteTransfer (ref, recipient, amount) {
+  async _pltQuoteTransfer (ref, recipient, amount, sponsorAddress) {
     const s = this._sdk
     const client = await this._getClient()
     const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol))
@@ -765,13 +822,29 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     const amt = plt.TokenAmount.create(amount, decimals)
     const op = { transfer: { recipient: plt.CborAccountAddress.fromAccountAddress(s.AccountAddress.fromBase58(recipient)), amount: amt } }
     const payload = plt.createTokenUpdatePayload(plt.TokenId.fromString(ref.symbol), op)
-    const energy = s.getEnergyCost(s.AccountTransactionType.TokenUpdate, payload, 1n)
+    // A sponsored transfer has a second signature and the sponsor's address, so it costs more (the nonce and the expiry
+    // do not change its cost).
+    const energy = sponsorAddress
+      ? s.Transaction.getEnergyCost(s.Transaction.tokenUpdate(payload)
+        .addMetadata({ sender: s.AccountAddress.fromBase58(await this.getAddress()), nonce: s.SequenceNumber.create(1n), expiry: s.TransactionExpiry.futureMinutes(30) })
+        .addSponsor(s.AccountAddress.fromBase58(sponsorAddress))
+        .build())
+      : s.getEnergyCost(s.AccountTransactionType.TokenUpdate, payload, 1n)
     const cp = await client.getBlockChainParameters()
     const feeAmount = s.convertEnergyToMicroCcd(energy, cp?.value ?? cp)
     return { fee: BigInt(feeAmount?.microCcdAmount ?? feeAmount?.value ?? feeAmount) }
   }
 
-  /** @protected */
+  /**
+   * Returns a CIS-2 token's contract, as Concordium's SDK represents it.
+   *
+   * @protected
+   * @param {TokenRef} ref - The token.
+   * @param {ConcordiumGRPCClient} [connection] - The node client the contract uses (default: this account's).
+   * @returns {Promise<CIS2Contract>} The contract.
+   * @throws {Error} If the contract is not a CIS-2 contract.
+   * @throws {Error} If the node cannot be asked (the node client's error).
+   */
   async _cis2Contract (ref, connection) {
     const s = this._sdk
     const client = connection ?? await this._getClient()
@@ -802,7 +875,7 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     // The dry-run reports only the contract EXECUTION energy — not the base
     // transaction cost (header + signature + payload size) that is also charged.
     const dry = await contract.dryRun.transfer(from, transfer)
-    if (dry?.tag && dry.tag !== 'success') {
+    if (dry?.tag !== 'success') {
       throw new WdkError('CIS-2 quote dry-run failed: ' + (dry?.reason?.tag ?? 'see node'))
     }
     const cp = await client.getBlockChainParameters()
@@ -857,14 +930,32 @@ export function tokenDecimals (tok) {
 }
 
 /**
- * Returns the fee a final transaction cost: for a sponsored one, what the sponsor paid (the sender pays 0).
+ * Returns the fee a final transaction cost: for a sponsored one, what the sponsor paid (the sender pays 0). Only account
+ * transactions cost a fee: creating an account, for example, is free.
  *
- * @param {Object} summary - The transaction's summary, as Concordium's SDK returns it.
- * @returns {bigint} The fee, in microCCD.
+ * @param {BlockItemSummary | null | undefined} summary - The transaction's summary, as Concordium's SDK returns it.
+ * @returns {bigint | undefined} The fee, in microCCD; undefined if the summary or its fee cannot be read.
  */
 function feePaid (summary) {
-  const cost = summary?.sponsor?.cost ?? summary?.cost
-  try { return BigInt(cost?.microCcdAmount ?? cost ?? 0n) } catch { return 0n }
+  if (!summary) return undefined
+  if (summary.type !== sdk.TransactionSummaryType.AccountTransaction) return 0n
+  const fee = summary.sponsor ? summary.sponsor.cost?.microCcdAmount : summary.cost
+  return typeof fee === 'bigint' ? fee : undefined
+}
+
+/**
+ * Returns an account's CCD balance from the node's answer.
+ *
+ * @param {AccountInfo} info - The account's information, as Concordium's SDK returns it.
+ * @returns {bigint} The balance, in microCCD.
+ * @throws {ProviderError} If the answer has no balance.
+ */
+function ccdOf (info) {
+  const micro = info?.accountAmount?.microCcdAmount
+  if (typeof micro !== 'bigint') {
+    throw new ProviderError("The node's answer has no CCD balance.", { reason: ProviderErrorReason.INTERNAL_SERVER_ERROR })
+  }
+  return micro
 }
 
 /**
@@ -889,5 +980,5 @@ export function units (value, decimals) {
  * @returns {boolean} True if it is.
  */
 function isNotFound (e) {
-  return e?.code === 'NOT_FOUND' || e?.code === 5 || /not found/i.test(e?.message ?? '')
+  return sdk.isRpcError(e) && e.code === 'NOT_FOUND'
 }

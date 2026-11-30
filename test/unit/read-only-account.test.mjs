@@ -5,6 +5,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import * as sdk from '@concordium/web-sdk'
 import { WalletAccountReadOnly } from '@tetherto/wdk-wallet'
 import { WalletAccountConcordium, WalletAccountReadOnlyConcordium, AccountNotCreatedError } from '../../index.js'
 import { makeManager, CONFIG, ACCOUNT_PATH, KNOWN_ADDRESS, fakeClient } from '../helpers.mjs'
@@ -73,7 +74,7 @@ test('the read-only account reads through the full account\'s node connection', 
     })
     assert.equal(await readOnly.getBalance(), 4200n)
     account._getClient = async () => fakeClient({
-      getAccountInfo: async () => { throw new Error('account not found') }
+      getAccountInfo: async () => { throw new sdk.RpcError('account or block not found.', 'NOT_FOUND') }
     })
     await assert.rejects(() => readOnly.getBalance(), AccountNotCreatedError)
   } finally {

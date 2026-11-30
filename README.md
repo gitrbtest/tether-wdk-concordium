@@ -6,12 +6,6 @@ Derive account keys, read balances, sign messages, transfer CCD and tokens, and 
 > **Beta:** This package is currently in beta.
 > Test thoroughly in development environments before using it in production.
 
-**Identities and new accounts:** the companion package [`@concordium/wdk-identity-concordium`](identity/README.md),
-in this repository, verifies a user's identity with an identity provider, creates Concordium accounts from it,
-gets both back from the seed phrase, and proves facts to websites. Start with the
-[integration guide](docs/integration-guide.md); the [threat model](docs/threat-model.md) says what the packages
-protect against.
-
 ## Features
 
 - Seed-based account key derivation using `ConcordiumHdWallet`.
@@ -38,7 +32,7 @@ protect against.
 | Package | Version | How it was tested |
 | --- | --- | --- |
 | `@tetherto/wdk-wallet` (WDK's base classes) | `^1.0.0-beta.26`, installed with this module | The unit tests run against 1.0.0-beta.26. |
-| `@tetherto/wdk` (WDK Core) | 1.0.0-beta.23 | The packed module registered with `registerWallet`, an account got with `getAccountByPath`, reads and quotes on testnet, then `dispose()`. |
+| `@tetherto/wdk` (WDK Core) | 1.0.0-beta.23 | The packed module registered with `registerWallet`, an account got with `getAccountByPath`, reads, quotes, transfers and refusals on testnet, then `dispose()`. |
 | Node.js | 18, 22 and 24 | The unit tests run on all three. |
 
 WDK Core accepts `@tetherto/wdk-wallet` `^1.0.0-beta.15`, so an app with Core and this module gets one copy of the
@@ -253,16 +247,16 @@ rules through its governance account; a wallet reads them, so it can tell the us
 rather than after it fails.
 
 ```js
-const rules = await account.getTokenRules('UPEU')
-// → { kind: 'plt', token: 'UPEU', name: 'Upwood Test Euro', paused: false, allowList: true, denyList: true,
+const rules = await account.getTokenRules('TOKEN')
+// → { kind: 'plt', token: 'TOKEN', name: 'Example Token', paused: false, allowList: true, denyList: true,
 //     governanceAccount: '4fWT…', decimals: 6, … }
-const standing = await account.getTokenAccountStatus('UPEU', recipientAddress)  // default: this account
+const standing = await account.getTokenAccountStatus('TOKEN', recipientAddress)  // default: this account
 // → { exists: true, balance: 0n, onAllowList: false, onDenyList: false }       (null: the token keeps no such list)
 
-const check = await account.checkTransfer({ token: 'UPEU', recipient: recipientAddress, amount: 1000000n })
+const check = await account.checkTransfer({ token: 'TOKEN', recipient: recipientAddress, amount: 1000000n })
 // → { ok: false, fee: 4661487n, reasons: [
-//      { reason: 'INSUFFICIENT_TOKEN_BALANCE', message: 'This account holds 0 UPEU; 1 is needed.', account: '3GEm…' },
-//      { reason: 'SENDER_NOT_ON_ALLOW_LIST', message: "This account is not on UPEU's allow list.", account: '3GEm…' } ] }
+//      { reason: 'INSUFFICIENT_TOKEN_BALANCE', message: 'This account holds 0 TOKEN; 1 is needed.', account: '3GEm…' },
+//      { reason: 'SENDER_NOT_ON_ALLOW_LIST', message: "This account is not on TOKEN's allow list.", account: '3GEm…' } ] }
 ```
 
 `checkTransfer` sends nothing and charges nothing. It lists **every** reason the transfer would be refused: the
@@ -279,7 +273,7 @@ would refuse it.
 import { ConcordiumTransferError } from '@concordium/wdk-wallet-concordium'
 
 try {
-  await account.transfer({ token: 'UPEU', recipient: recipientAddress, amount: 1000000n })
+  await account.transfer({ token: 'TOKEN', recipient: recipientAddress, amount: 1000000n })
 } catch (e) {
   if (e instanceof ConcordiumTransferError) {     // WDK's TransferError, with Concordium's reasons
     e.reason    // the first problem, e.g. 'RECIPIENT_NOT_ON_ALLOW_LIST'
@@ -395,7 +389,8 @@ const unsigned = await sender.buildSponsorableTransfer({
 // Sender signs first, then sponsor completes the transaction.
 const senderSigned = await sender.signAsAccountToBeSponsored(unsigned)
 const complete = await sponsor.signAsSponsorSigned(senderSigned)
-const { hash, fee } = await sender.submitSponsored(complete)
+const { hash, fee } = await sender.submitSponsored(complete) // fee: 0, what the sender paid
+const receipt = await sender.getTransaction(hash)            // receipt.fee: what the sponsor paid
 ```
 
 For sponsor-first signing, use `sponsor.signAsSponsorToBeSigned(unsigned)` followed
@@ -404,15 +399,10 @@ JSON as opaque. Sponsored transfers support PLTs, not CIS-2 tokens.
 
 ## Account creation
 
-Concordium accounts require an identity and an on-chain credential deployment, so
-deriving keys does not create an account. This package works with accounts that exist.
-To create them, use the companion package
-[`@concordium/wdk-identity-concordium`](identity/README.md#creating-accounts) in this
-repository: it verifies the user's identity with an identity provider and creates
-accounts from it, without the Concordium ID App (see the
-[integration guide, chapters 3 to 5](docs/integration-guide.md#3-verify-an-identity)).
-The new account is then used through this package with `getAccountByPath()`, using
-the path the identity package returns.
+Concordium accounts require an identity and an on-chain credential deployment.
+This package works with existing accounts; deriving keys does not create an
+account. Integrate production onboarding at the host-application layer, then use
+the account's derivation path and account recovery API to locate the resulting account.
 
 ## API and limitations
 
@@ -497,7 +487,7 @@ Examples are not included in the npm package.
 ```bash
 npm ci
 npm test
-npx tsc --noEmit types/index.d.ts
+npx tsc --noEmit --strict --target es2022 --lib es2022,dom --module nodenext --moduleResolution nodenext types/index.d.ts
 ```
 
 Unit tests use local derivation and mocked services. CI runs them on pull

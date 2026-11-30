@@ -21,6 +21,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { makeManager, ACCOUNT_PATH, KNOWN_ADDRESS, PLT_TOKEN } from '../helpers.mjs'
+import { AccountAddress } from '@concordium/web-sdk'
 import { ConcordiumTransferError } from '../../../index.js'
 
 const ALLOW_LISTED = process.env.ALLOW_LISTED_TOKEN || 'UPEU'
@@ -33,7 +34,7 @@ test(`token rules on testnet: ${ALLOW_LISTED} keeps an allow list; this account 
     const rules = await a.getTokenRules(ALLOW_LISTED)
     assert.equal(rules.kind, 'plt')
     assert.equal(rules.allowList, true, `${ALLOW_LISTED} no longer keeps an allow list: set ALLOW_LISTED_TOKEN to one that does`)
-    assert.match(rules.governanceAccount ?? '', /^[1-9A-HJ-NP-Za-km-z]{50}$/)
+    assert.equal(AccountAddress.fromBase58(rules.governanceAccount).address, rules.governanceAccount, 'an account address')
 
     const mine = await a.getTokenAccountStatus(ALLOW_LISTED)
     assert.deepEqual([mine.address, mine.exists, mine.onAllowList], [KNOWN_ADDRESS, true, false])
@@ -52,7 +53,8 @@ test(`token rules on testnet: ${PLT_TOKEN} keeps no lists; this account holds so
     const rules = await a.getTokenRules(PLT_TOKEN)
     assert.deepEqual([rules.allowList, rules.denyList], [false, false])
     const mine = await a.getTokenAccountStatus(PLT_TOKEN)
-    assert.ok(mine.balance > 0n, `expected to hold some ${PLT_TOKEN}`)
+    assert.equal(mine.balance, await a.getTokenBalance(PLT_TOKEN))
+    assert.equal(mine.balance > 0n, true, `expected to hold some ${PLT_TOKEN}`)
     assert.deepEqual([mine.onAllowList, mine.onDenyList], [null, null])
   } finally {
     m.dispose()
@@ -67,10 +69,10 @@ test(`checkTransfer on testnet: ${ALLOW_LISTED} is refused with its reasons; ${P
     const governance = (await a.getTokenRules(ALLOW_LISTED)).governanceAccount
     const refused = await a.checkTransfer({ token: ALLOW_LISTED, recipient: governance, amount: 1n })
     assert.equal(refused.ok, false)
-    assert.ok(refused.reasons.some((r) => r.reason === 'SENDER_NOT_ON_ALLOW_LIST'), JSON.stringify(refused.reasons))
+    assert.equal(refused.reasons.some((r) => r.reason === 'SENDER_NOT_ON_ALLOW_LIST'), true, JSON.stringify(refused.reasons))
     const fine = await a.checkTransfer({ token: PLT_TOKEN, recipient: governance, amount: 1n })
-    assert.deepEqual([fine.ok, fine.reasons], [true, []])
-    assert.ok(fine.fee > 0n)
+    const { fee } = await a.quoteTransfer({ token: PLT_TOKEN, recipient: governance, amount: 1n })
+    assert.deepEqual(fine, { ok: true, reasons: [], fee })
   } finally {
     m.dispose()
   }
@@ -82,7 +84,7 @@ test(`transfer on testnet: ${ALLOW_LISTED} is refused before sending, with WDK's
   try {
     const a = await m.getAccountByPath(ACCOUNT_PATH)
     const governance = (await a.getTokenRules(ALLOW_LISTED)).governanceAccount
-    await assert.rejects(a.transfer({ token: ALLOW_LISTED, recipient: governance, amount: 1n }), (e) => e instanceof ConcordiumTransferError &&
+    await assert.rejects(a.transfer({ token: ALLOW_LISTED, recipient: governance, amount: 1n }), (e) => e.constructor === ConcordiumTransferError &&
       e.hash === null && e.reasons.some((r) => r.reason === 'SENDER_NOT_ON_ALLOW_LIST'))
   } finally {
     m.dispose()

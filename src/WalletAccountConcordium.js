@@ -248,7 +248,8 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    *
    * @param {Transaction} tx - The transfer: the recipient's Base58 address and the amount in microCCD.
    * @returns {Promise<SignedTransaction>} The signed transaction, ready for `sendTransaction`.
-   * @throws {Error} If the recipient is not a Base58 account address, or the node cannot be asked for the nonce.
+   * @throws {Error} If the recipient is not a Base58 account address.
+   * @throws {Error} If the node cannot be asked for the nonce.
    * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async signTransaction (tx) {
@@ -327,8 +328,10 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    *   was paid).
    * @throws {TransactionResultUnknownError} If the transaction was sent, or may have been, but its result is not known
    *   (the error has the hash: look it up before sending again).
-   * @throws {Error} If the node refuses the transaction, or cannot be asked, before it is sent (nothing is sent; e.g.
-   *   a nonce or signature problem).
+   * @throws {ProviderError} If the node's answer has no CCD balance (nothing is sent).
+   * @throws {Error} If the recipient is not a Base58 account address (nothing is sent).
+   * @throws {Error} If the node refuses the transaction (nothing is sent; e.g. a nonce or signature problem).
+   * @throws {Error} If the node cannot be asked before the transaction is sent (nothing is sent).
    * @throws {DisposalError} If the account has been disposed and the transfer is a request (it needs the key to sign).
    */
   async sendTransaction (tx) {
@@ -388,8 +391,10 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @throws {ValueError} If the recipient is not an account address (nothing is sent).
    * @throws {WdkError} If a PLT's decimals cannot be determined (nothing is sent).
    * @throws {WdkError} If the CIS-2 dry run fails (nothing is sent; the message has the contract's reason).
-   * @throws {Error} If the token identifier or recipient cannot be read, or the node refuses the transfer or cannot be
-   *   asked before it is sent (nothing is sent).
+   * @throws {ProviderError} If the node's answer has no CCD balance (nothing is sent).
+   * @throws {SyntaxError} If the token is a CIS-2 identifier that cannot be read (nothing is sent).
+   * @throws {Error} If the node refuses the transfer (nothing is sent).
+   * @throws {Error} If the node cannot be asked before the transaction is sent (nothing is sent).
    * @throws {TransactionResultUnknownError} If the transaction was sent, or may have been, but its result is not known
    *   (the error has the hash: look it up before sending again).
    * @throws {DisposalError} If the account has been disposed (its keys are gone).
@@ -511,11 +516,10 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   async _cis2Energy (contract, from, transfer) {
     const s = this._sdk
     const dry = await contract.dryRun.transfer(from, transfer)
-    if (dry?.tag && dry.tag !== 'success') {
-      throw new WdkError('CIS-2 transfer dry-run failed: ' + (dry?.reason?.tag ?? JSON.stringify(dry).slice(0, 140)))
+    if (dry?.tag !== 'success') {
+      throw new WdkError('CIS-2 transfer dry-run failed: ' + (dry?.reason?.tag ?? 'see node'))
     }
-    const usedVal = BigInt(dry?.usedEnergy?.value ?? dry?.usedEnergy ?? 0n)
-    const buffered = (usedVal * 12n) / 10n
+    const buffered = (BigInt(dry.usedEnergy.value) * 12n) / 10n
     return s.Energy.create(buffered)
   }
 
@@ -548,7 +552,8 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @throws {InvalidTokenError} If there is no such PLT on this network.
    * @throws {ValueError} If the recipient or sponsor is not an account address.
    * @throws {WdkError} If the PLT's decimals cannot be determined.
-   * @throws {Error} If the node cannot be asked.
+   * @throws {ProviderError} If the node's answer has no CCD balance.
+   * @throws {Error} If the node cannot be asked (the node client's error).
    */
   async buildSponsorableTransfer ({ token, recipient, amount, sponsorAddress }) {
     const ref = parseTokenRef(token)
@@ -628,13 +633,15 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * pays the fee.
    *
    * @param {SponsoredTransactionJSON} fullySignedJson - The transaction, signed by the sender and the sponsor.
-   * @returns {Promise<TransactionResult>} The transaction's hash, and the fee, in microCCD.
+   * @returns {Promise<TransactionResult>} The transaction's hash, and the fee the sender paid, in microCCD: 0, as the sponsor
+   *   pays (`getTransaction` gives what the sponsor paid).
    * @throws {ConcordiumTransferError} If the chain refused it (the sponsor paid the fee): it has the `hash`, the
-   *   `rejectReason` and the `fee` the chain reports.
+   *   `rejectReason` and the `fee` the sender paid (0).
    * @throws {TransactionResultUnknownError} If the transaction was sent, or may have been, but its result is not known
    *   (the error has the hash: look it up before sending again).
-   * @throws {Error} If the node refuses the transaction, or cannot be asked, before it is sent (nothing is sent; e.g.
-   *   a missing signature).
+   * @throws {Error} If a signature is missing (nothing is sent).
+   * @throws {Error} If the node refuses the transaction (nothing is sent).
+   * @throws {Error} If the node cannot be asked before the transaction is sent (nothing is sent).
    */
   async submitSponsored (fullySignedJson) {
     const s = this._sdk

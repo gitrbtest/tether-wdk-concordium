@@ -18,7 +18,7 @@ export const UPEU_GOVERNANCE = RECORDED.upeuGovernance
 /** A valid address that no account has. */
 export const NOT_ON_CHAIN = sdk.getAccountAddress('00'.repeat(48)).toString()
 
-export const notFound = (what) => Object.assign(new Error(`${what} not found.`), { name: 'RpcError', code: 'NOT_FOUND' })
+export const notFound = (what) => new sdk.RpcError(`${what} not found.`, 'NOT_FOUND')
 
 /** A recorded token's state, changed by `change` (e.g. { paused: true }), as CBOR. */
 function tokenState (id, change = {}) {

@@ -19,7 +19,7 @@ test('accounts inherit the read-only base and expose their disposal state', asyn
   const manager = makeManager()
   try {
     const account = await manager.getAccountByPath('0/0/0')
-    assert.ok(account instanceof WalletAccountReadOnly)
+    assert.equal(account instanceof WalletAccountReadOnly, true)
     assert.equal(account.disposed, false)
     manager.dispose()
     assert.equal(account.disposed, true)
@@ -32,9 +32,8 @@ test('normalized transaction receipts are supported: getTransaction, and the bas
   const manager = makeManager()
   try {
     const account = await manager.getAccountByPath('0/0/0')
-    assert.equal(typeof account.getTransaction, 'function')
     assert.equal(account.waitForTransaction, WalletAccountReadOnly.prototype.waitForTransaction, 'the base package\'s own loop')
-    await assert.rejects(() => account.getTransaction('unused'), ValueError, 'not a hash')
+    await assert.rejects(() => account.getTransaction('unused'), (e) => e.constructor === ValueError, 'not a hash')
   } finally {
     manager.dispose()
   }

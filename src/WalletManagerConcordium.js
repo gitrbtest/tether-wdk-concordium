@@ -110,7 +110,7 @@ export default class WalletManagerConcordium extends WalletManager {
    * @param {number | string} [_index] - The account's index, or a signer's name (not used).
    * @param {Object} [_options] - Account options (not used).
    * @returns {Promise<never>} Never returns.
-   * @throws {NotImplementedError} Always.
+   * @throws {NotImplementedError} Always, as it is not supported on Concordium.
    */
   async getAccount (_index, _options) {
     throw new NotImplementedError('getAccount is not supported. Use getAccountByPath("provider/identity/credentialCounter").')
@@ -159,7 +159,7 @@ export default class WalletManagerConcordium extends WalletManager {
    * accounts' quote methods (`quoteSendTransaction`, `quoteTransfer`). It always throws.
    *
    * @returns {Promise<never>} Never returns.
-   * @throws {NotImplementedError} Always.
+   * @throws {NotImplementedError} Always, as it is not supported on Concordium.
    */
   async getFeeRates () {
     throw new NotImplementedError('getFeeRates is not supported. Concordium uses energy-based fees; use transaction-specific quote methods.')

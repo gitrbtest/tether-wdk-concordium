@@ -17,6 +17,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import * as sdk from '@concordium/web-sdk'
 import { InvalidTokenError } from '@tetherto/wdk-wallet'
 import { KNOWN_ADDRESS } from '../../helpers.mjs'
 import { tokenChain, testAccount, UPEU_GOVERNANCE as GOVERNANCE, NOT_ON_CHAIN } from '../../token-chain.mjs'
@@ -64,19 +65,31 @@ test('getTokenRules: a paused token says so', async () => {
 // Step 1.
 test('getTokenRules: an unknown token is InvalidTokenError; a CIS-2 token has no standard rules (all null)', async () => {
   const { account, dispose } = await testAccount(recordedNode())
-  await assert.rejects(account.getTokenRules('NOPE42'), (e) => e instanceof InvalidTokenError && /no protocol-level token "NOPE42"/.test(e.message))
-  const cis2 = await account.getTokenRules('cis2:12754:0:01')
-  assert.equal(cis2.kind, 'cis2')
-  assert.deepEqual([cis2.paused, cis2.allowList, cis2.denyList], [null, null, null], 'its contract decides, when transferring')
+  await assert.rejects(account.getTokenRules('NOPE42'), (e) => e.constructor === InvalidTokenError && e.message === 'There is no protocol-level token "NOPE42" on this network.')
+  assert.deepEqual(await account.getTokenRules('cis2:12754:0:01'), {
+    kind: 'cis2',
+    token: 'cis2:12754:0:01',
+    name: null,
+    decimals: null,
+    totalSupply: null,
+    paused: null,
+    allowList: null,
+    denyList: null,
+    mintable: null,
+    burnable: null,
+    governanceAccount: null,
+    metadataUrl: null
+  }, 'its contract decides, when transferring')
   dispose()
 })
 
 // Step 1: the node down is not mistaken for "no such token".
 test('getTokenRules: a node that cannot be asked is reported as it is, not as an unknown token', async () => {
-  const down = { async getTokenInfo () { throw Object.assign(new Error('connection refused'), { code: 'UNAVAILABLE' }) } }
-  const { account, dispose } = await testAccount(down)
-  await assert.rejects(account.getTokenRules('UPEU'), (e) => !(e instanceof InvalidTokenError) && /connection refused/.test(e.message))
-  dispose()
+  for (const failure of [new sdk.RpcError('connection refused', 'UNAVAILABLE'), new Error('host not found')]) {
+    const { account, dispose } = await testAccount({ async getTokenInfo () { throw failure } })
+    await assert.rejects(account.getTokenRules('UPEU'), (e) => e === failure)
+    dispose()
+  }
 })
 
 // Step 2.
@@ -107,6 +120,32 @@ test('getTokenAccountStatus: an account not on chain: exists false, balance 0, o
   const { account, dispose } = await testAccount(recordedNode())
   assert.deepEqual(await account.getTokenAccountStatus('UPEU', NOT_ON_CHAIN), {
     token: 'UPEU', address: NOT_ON_CHAIN, exists: false, balance: 0n, onAllowList: false, onDenyList: false
+  })
+  dispose()
+})
+
+// Step 2: the node failing is not mistaken for "no such account".
+test('getTokenAccountStatus: a node that cannot be asked is reported as it is (PLT and CIS-2)', async () => {
+  for (const failure of [new sdk.RpcError('connection refused', 'UNAVAILABLE'), new Error('host not found')]) {
+    for (const token of ['UPEU', 'cis2:12754:0:01']) {
+      const node = tokenChain()
+      node.getAccountInfo = async () => { throw failure }
+      const { account, dispose } = await testAccount(node)
+      await assert.rejects(account.getTokenAccountStatus(token, GOVERNANCE), (e) => e === failure)
+      dispose()
+    }
+  }
+})
+
+// Step 2: CIS-2.
+test('getTokenAccountStatus: a CIS-2 token: the balance, and no lists; an account not on chain holds 0', async () => {
+  const { account, dispose } = await testAccount(tokenChain())
+  account._cis2Contract = async () => ({ balanceOf: async () => 25n })
+  assert.deepEqual(await account.getTokenAccountStatus('cis2:12754:0:01', GOVERNANCE), {
+    token: 'cis2:12754:0:01', address: GOVERNANCE, exists: true, balance: 25n, onAllowList: null, onDenyList: null
+  })
+  assert.deepEqual(await account.getTokenAccountStatus('cis2:12754:0:01', NOT_ON_CHAIN), {
+    token: 'cis2:12754:0:01', address: NOT_ON_CHAIN, exists: false, balance: 0n, onAllowList: null, onDenyList: null
   })
   dispose()
 })

@@ -5,6 +5,7 @@ import { DisposalError } from '@tetherto/wdk-wallet'
 import WalletManagerConcordium from '../../../index.js'
 import * as sdk from '@concordium/web-sdk'
 import { makeManager, ACCOUNT_PATH, CONFIG, TEST_SEED } from '../../helpers.mjs'
+import { tokenChain, testAccount, UPEU_GOVERNANCE } from '../../token-chain.mjs'
 
 test('dispose zeroes the seed bytes and drops the seed', () => {
   const manager = makeManager()
@@ -70,3 +71,17 @@ test('a disposed account refuses to sign a transaction, with DisposalError', asy
   await assert.rejects(account.signTransaction({ to: '4kJZHvmLwMJjPp58ie7ZZirRkSZL1WLfcKbcrCdBAzweSj9fTU', value: 1n }),
     { name: 'DisposalError', message: 'The account has been disposed.' })
 })
+
+for (const method of ['signAsAccountToBeSponsored', 'signAsAccountPreSponsored', 'signAsSponsorToBeSigned', 'signAsSponsorSigned']) {
+  test(`${method}: a disposed account is a DisposalError`, async () => {
+    const node = tokenChain()
+    const { account, dispose } = await testAccount(node)
+    try {
+      const built = await account.buildSponsorableTransfer({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1000000n, sponsorAddress: UPEU_GOVERNANCE })
+      account.dispose()
+      await assert.rejects(account[method](built), { name: 'DisposalError', message: 'The account has been disposed.' })
+    } finally {
+      dispose()
+    }
+  })
+}

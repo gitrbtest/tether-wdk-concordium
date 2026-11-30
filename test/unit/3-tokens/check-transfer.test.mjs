@@ -24,9 +24,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as sdk from '@concordium/web-sdk'
 import * as plt from '@concordium/web-sdk/plt'
-import { InvalidTokenError, ValueError } from '@tetherto/wdk-wallet'
+import { InvalidTokenError, ProviderError, ValueError } from '@tetherto/wdk-wallet'
 import { ConcordiumTransferErrorReason as R } from '../../../index.js'
 import { tokenChain, testAccount, RECORDED, TEST_ACCOUNT, UPEU_GOVERNANCE, NOT_ON_CHAIN } from '../../token-chain.mjs'
+
+/** The fee of a 1 TN transfer at the recorded fee rates, in microCCD. */
+const TN_FEE = 4647253n
 
 const reasonsOf = (result) => result.reasons.map((r) => r.reason)
 /** Run checkTransfer with the test account on a pretend node set up by `chain` options. */
@@ -45,9 +48,8 @@ const ALLOWED_HOLDER = { ccd: '50000000', tokens: [{ id: 'UPEU', balance: '50000
 // Steps 1-5: all is well.
 test('checkTransfer: a transfer that can happen: ok, no reasons, the fee; nothing is sent', async () => {
   const { result, node } = await check({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1000000n })
-  assert.deepEqual([result.ok, result.reasons], [true, []])
-  assert.ok(result.fee > 0n, 'the fee, from the recorded fee rates')
-  assert.ok(node.asked.every((m) => m.startsWith('get')), 'only reads')
+  assert.deepEqual(result, { ok: true, reasons: [], fee: TN_FEE })
+  assert.deepEqual(node.sent, [], 'only reads')
 })
 
 // Steps 3-4: several problems at once are all listed.
@@ -82,7 +84,7 @@ test('checkTransfer: a sender or a recipient on the deny list (EURQ)', async () 
   const recipient = await check({ token: 'EURQ', recipient: UPEU_GOVERNANCE, amount: 1n },
     { accounts: { [TEST_ACCOUNT]: holder, [UPEU_GOVERNANCE]: onDenyList } })
   assert.deepEqual(reasonsOf(recipient.result), [R.RECIPIENT_ON_DENY_LIST])
-  assert.match(recipient.result.reasons[0].message, /The recipient is on EURQ's deny list/)
+  assert.equal(recipient.result.reasons[0].message, 'The recipient is on EURQ\'s deny list.')
 })
 
 // Step 2.
@@ -90,7 +92,7 @@ test('checkTransfer: a paused token says so, alongside anything else wrong', asy
   const { result } = await check({ token: 'UPEU', recipient: UPEU_GOVERNANCE, amount: 1000000n },
     { tokens: { UPEU: { paused: true } }, accounts: { [TEST_ACCOUNT]: ALLOWED_HOLDER } })
   assert.deepEqual(reasonsOf(result), [R.TOKEN_PAUSED])
-  assert.match(result.reasons[0].message, /UPEU is paused: no transfers are possible until its issuer resumes it/)
+  assert.equal(result.reasons[0].message, 'UPEU is paused: no transfers are possible until its issuer resumes it.')
 })
 
 // Step 1.
@@ -113,11 +115,12 @@ test('checkTransfer: too little CCD for the fee (INSUFFICIENT_BALANCE); a sponso
   const poor = { ...structuredClone(RECORDED.accounts[TEST_ACCOUNT]), ccd: '1' } // 1 microCCD
   const alone = await check({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1n }, { accounts: { [TEST_ACCOUNT]: poor } })
   assert.deepEqual(reasonsOf(alone.result), [R.INSUFFICIENT_BALANCE])
-  assert.match(alone.result.reasons[0].message, /^This account pays the fee of [\d.]+ CCD but holds 0\.000001 CCD\.$/)
+  assert.equal(alone.result.reasons[0].message, 'This account pays the fee of 4.618786 CCD but holds 0.000001 CCD.')
 
   const sponsored = await check({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1n, sponsorAddress: UPEU_GOVERNANCE },
     { accounts: { [TEST_ACCOUNT]: poor } })
-  assert.deepEqual(reasonsOf(sponsored.result), [], 'the sponsor (UPEU\'s governance account) holds enough CCD')
+  // A sponsored transfer costs more: two signatures, and the sponsor's address (783 energy, not 649, as testnet charges).
+  assert.deepEqual(sponsored.result, { ok: true, reasons: [], fee: 5572434n }, 'the sponsor (UPEU\'s governance account) holds enough CCD')
 
   const poorSponsor = await check({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1n, sponsorAddress: NOT_ON_CHAIN })
   assert.deepEqual(reasonsOf(poorSponsor.result), [R.SPONSOR_NOT_FOUND])
@@ -125,9 +128,11 @@ test('checkTransfer: too little CCD for the fee (INSUFFICIENT_BALANCE); a sponso
 
 // Bad inputs.
 test('checkTransfer: an unknown token is InvalidTokenError; a recipient or sponsor that is not an address, ValueError', async () => {
-  await assert.rejects(check({ token: 'NOPE42', recipient: UPEU_GOVERNANCE, amount: 1n }), InvalidTokenError)
-  await assert.rejects(check({ token: 'TN', recipient: 'bob', amount: 1n }), (e) => e instanceof ValueError && /recipient must be an account address/.test(e.message))
-  await assert.rejects(check({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1n, sponsorAddress: 'x' }), /sponsorAddress must be an account address/)
+  await assert.rejects(check({ token: 'NOPE42', recipient: UPEU_GOVERNANCE, amount: 1n }),
+    (e) => e.constructor === InvalidTokenError && e.message === 'There is no protocol-level token "NOPE42" on this network.')
+  await assert.rejects(check({ token: 'TN', recipient: 'bob', amount: 1n }), (e) => e.constructor === ValueError && e.message === 'recipient must be an account address (Base58).')
+  await assert.rejects(check({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1n, sponsorAddress: 'x' }),
+    (e) => e.constructor === ValueError && e.message === 'sponsorAddress must be an account address (Base58).')
 })
 
 // CIS-2: no lists; the contract decides (its dry run).
@@ -147,7 +152,7 @@ test('checkTransfer: a CIS-2 token: its balance, and whether its contract would 
     account._cis2Contract = contract({ tag: 'failure', reason: { tag: 'RejectedReceive', rejectReason: -42000003 } })
     const refused = await account.checkTransfer({ token: 'cis2:12754:0:01', recipient: UPEU_GOVERNANCE, amount: 5n })
     assert.deepEqual(reasonsOf(refused), [R.CONTRACT_REFUSED])
-    assert.match(refused.reasons[0].message, /The token's contract would refuse this transfer: not authorised\./)
+    assert.equal(refused.reasons[0].message, 'The token\'s contract would refuse this transfer: not authorised.')
 
     account._cis2Contract = contract({ tag: 'success' }, 2n)
     assert.deepEqual(reasonsOf(await account.checkTransfer({ token: 'cis2:12754:0:01', recipient: UPEU_GOVERNANCE, amount: 5n })),
@@ -220,4 +225,37 @@ test('checkTransfer agrees with the SDK\'s validateTransfer on every combination
     }
   }
   assert.equal(compared, 36)
+})
+
+// A node failing part way is an error, never a reason or an "ok".
+test('checkTransfer: a node that fails part way: its error comes through', async () => {
+  const failure = new sdk.RpcError('connection refused', 'UNAVAILABLE')
+  for (const method of ['getTokenInfo', 'getAccountInfo', 'getBlockChainParameters']) {
+    const node = tokenChain()
+    node[method] = async () => { throw failure }
+    const { account, dispose } = await testAccount(node)
+    await assert.rejects(account.checkTransfer({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1000000n }), (e) => e === failure, method)
+    dispose()
+  }
+})
+
+test('checkTransfer: a sponsor that cannot be asked about is the node\'s error, not SPONSOR_NOT_FOUND', async () => {
+  const failure = new Error('host not found')
+  const SPONSOR = '4kJZHvmLwMJjPp58ie7ZZirRkSZL1WLfcKbcrCdBAzweSj9fTU'
+  const node = tokenChain()
+  const getAccountInfo = node.getAccountInfo
+  node.getAccountInfo = async (address) => { if (address.address === SPONSOR) throw failure; return getAccountInfo(address) }
+  const { account, dispose } = await testAccount(node)
+  await assert.rejects(account.checkTransfer({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1000000n, sponsorAddress: SPONSOR }), (e) => e === failure)
+  dispose()
+})
+
+test('checkTransfer: an account whose answer has no balance is a ProviderError, not too little CCD', async () => {
+  const node = tokenChain()
+  const getAccountInfo = node.getAccountInfo
+  node.getAccountInfo = async (address) => { const { accountAmount, ...info } = await getAccountInfo(address); return info }
+  const { account, dispose } = await testAccount(node)
+  await assert.rejects(account.checkTransfer({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1000000n }),
+    (e) => e.constructor === ProviderError && e.message === "The node's answer has no CCD balance.")
+  dispose()
 })

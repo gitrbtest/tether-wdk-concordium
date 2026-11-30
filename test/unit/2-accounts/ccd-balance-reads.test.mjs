@@ -7,7 +7,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AccountNotCreatedError } from '../../../src/WalletAccountConcordium.js'
 import { Cis2MetadataError } from '../../../index.js'
-import { WdkError } from '@tetherto/wdk-wallet'
+import * as sdk from '@concordium/web-sdk'
+import { ProviderError, WdkError } from '@tetherto/wdk-wallet'
 import { makeManager, CONFIG, KNOWN_ADDRESS, fakeClient } from '../../helpers.mjs'
 
 /** A real account (offline-derived) with its client dependency replaced by a fake. */
@@ -29,19 +30,29 @@ test('getBalanceForAddress returns the microCCD balance reported by the node', a
 
 test('getBalanceForAddress maps a "not found" node error to AccountNotCreatedError', async () => {
   const client = fakeClient({
-    getAccountInfo: async () => { throw new Error('account not found') }
+    getAccountInfo: async () => { throw new sdk.RpcError('account or block not found.', 'NOT_FOUND') }
   })
   const { account, dispose } = await accountWithFakeClient(client)
-  await assert.rejects(() => account.getBalanceForAddress(KNOWN_ADDRESS), AccountNotCreatedError)
+  await assert.rejects(() => account.getBalanceForAddress(KNOWN_ADDRESS), (e) => e.constructor === AccountNotCreatedError && e.address === KNOWN_ADDRESS)
   dispose()
 })
 
-test('getBalanceForAddress rethrows a non-"not found" error unchanged', async () => {
-  const client = fakeClient({
-    getAccountInfo: async () => { throw new Error('connection refused') }
+for (const [what, failure] of [
+  ['the node cannot be reached', new sdk.RpcError('connection refused', 'UNAVAILABLE')],
+  ['another failure whose message says "not found"', new Error('host not found')],
+  ['another RPC failure whose message says "not found"', new sdk.RpcError('404 Not Found', 'UNKNOWN')]
+]) {
+  test(`getBalanceForAddress: ${what}: the error comes through, not "no such account"`, async () => {
+    const { account, dispose } = await accountWithFakeClient(fakeClient({ getAccountInfo: async () => { throw failure } }))
+    await assert.rejects(() => account.getBalanceForAddress(KNOWN_ADDRESS), (e) => e === failure)
+    dispose()
   })
-  const { account, dispose } = await accountWithFakeClient(client)
-  await assert.rejects(() => account.getBalanceForAddress(KNOWN_ADDRESS), /connection refused/)
+}
+
+test('getBalanceForAddress: an answer with no balance is a ProviderError, not a balance of 0', async () => {
+  const { account, dispose } = await accountWithFakeClient(fakeClient({ getAccountInfo: async () => ({}) }))
+  await assert.rejects(() => account.getBalanceForAddress(KNOWN_ADDRESS),
+    (e) => e.constructor === ProviderError && e.message === "The node's answer has no CCD balance.")
   dispose()
 })
 

@@ -150,7 +150,7 @@ test('a CIS-2 transfer whose dry run fails is a ConcordiumTransferError (a WdkEr
   await withAccount(failingContract, (a) => a.transfer({ token: 'cis2:12754:0:01', recipient: RECIPIENT, amount: 1n }))
     .catch((e) => { thrown = e })
   assert.equal(thrown?.constructor, ConcordiumTransferError)
-  assert.ok(thrown instanceof WdkError)
+  assert.equal(thrown instanceof WdkError, true)
   assert.equal(thrown.reason, 'CONTRACT_REFUSED')
   assert.equal(thrown.message, 'The token\'s contract would refuse this transfer: RejectedReceive.')
   assert.equal(thrown.hash, null)

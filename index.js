@@ -32,6 +32,12 @@ export { CONCORDIUM_MAINNET_CONFIG, CONCORDIUM_TESTNET_CONFIG } from './src/conf
 /** @typedef {import('./src/WalletManagerConcordium.js').RecoverAccountsForIdentityOptions} RecoverAccountsForIdentityOptions */
 /** @typedef {import('./src/WalletAccountReadOnlyConcordium.js').Cis2Metadata} Cis2Metadata */
 /** @typedef {import('./src/WalletAccountReadOnlyConcordium.js').SharedNodeConnection} SharedNodeConnection */
+/** @typedef {import('./src/WalletAccountReadOnlyConcordium.js').TokenRules} TokenRules */
+/** @typedef {import('./src/WalletAccountReadOnlyConcordium.js').TokenAccountStatus} TokenAccountStatus */
+/** @typedef {import('./src/WalletAccountReadOnlyConcordium.js').CheckTransferOptions} CheckTransferOptions */
+/** @typedef {import('./src/WalletAccountReadOnlyConcordium.js').TransferProblem} TransferProblem */
+/** @typedef {import('./src/WalletAccountReadOnlyConcordium.js').TransferCheck} TransferCheck */
+/** @typedef {import('./src/WalletAccountReadOnlyConcordium.js').ConcordiumTransactionReceipt} ConcordiumTransactionReceipt */
 /** @typedef {import('./src/WalletAccountConcordium.js').SignedTransaction} SignedTransaction */
 /** @typedef {import('./src/WalletAccountConcordium.js').SponsoredTransactionJSON} SponsoredTransactionJSON */
 /** @typedef {import('./src/WalletAccountConcordium.js').BuildSponsorableTransferOptions} BuildSponsorableTransferOptions */

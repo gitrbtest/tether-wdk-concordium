@@ -4,6 +4,16 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 
 ## [Unreleased]
 
+### Moving from 0.1.0
+
+- Catch `ConcordiumTransferError` where you caught `TransactionRejectedError` from `transfer` or `submitSponsored`, and
+  `TransactionError` for too little CCD from `sendTransaction`. `TransactionRejectedError` is still thrown by
+  `sendTransaction` for any other refusal on chain.
+- Catch `TransactionResultUnknownError` from every sending method, and look its `hash` up before sending again.
+- `getCis2Metadata` throws `Cis2MetadataError` where it returned `metadata: null`.
+- `getTransactionReceipt` throws the node's error where it returned `null` for a node that could not be asked.
+- `toReadOnlyAccount()` returns an account that cannot sign or send: keep the full account for that.
+
 ### Added
 
 - Package changelog, included in the npm distribution.
@@ -27,11 +37,12 @@ User-facing changes to `@concordium/wdk-wallet-concordium` are recorded here.
 - Declarations (`types/index.d.ts`) now use the types the code returns: `TransactionRequest`, `TransactionResult`, `TransferOptions` and `FeeQuote` are the base package's types (the same shapes as before); `signTransaction` returns a `SignedTransaction` (Concordium's SDK's `Transaction.Finalized`, was `unknown`); `SponsoredTransactionJSON` is the SDK's `Transaction.JSON` (was `Record<string, unknown>`); `keyPair` is the base package's `KeyPair`; `getTransactionReceipt` returns the SDK's `BlockItemStatus | null`; `TransactionRejectedError.rejectReason` is the SDK's `RejectReason | null`; the read-only account's constructor declares its optional third parameter, a shared node connection.
 - `getTransaction` no longer throws `NotImplementedError` (see Added). `getTransactionReceipt` (the node's own status) is kept.
 - `transfer` and `buildSponsorableTransfer` check the transfer first, as `checkTransfer` does, and throw `ConcordiumTransferError` with every reason, before anything is sent or built (no fee is charged, also not to a sponsor). Changes in the moment between the check and sending (the SDK's own check refusing it) are reported the same way.
-- `transfer` and `submitSponsored`: a transfer the chain refuses now throws `ConcordiumTransferError` (with `hash`, `rejectReason` and the `fee` paid) instead of `TransactionRejectedError`. A transfer whose result cannot be read is still `TransactionResultUnknownError`, with its hash.
+- `transfer` and `submitSponsored`: a transfer the chain refuses now throws `ConcordiumTransferError` (with `hash`, `rejectReason` and the `fee` paid) instead of `TransactionRejectedError`. `checkTransfer` works out a sponsored transfer's fee with both signatures. A transfer whose result cannot be read is still `TransactionResultUnknownError`, with its hash.
 - `sendTransaction` (native CCD): too little CCD for the amount and the fee throws WDK's `TransactionError` with reason `INSUFFICIENT_BALANCE`, before sending (for a `{ to, value }` request), and when the chain refuses it for that (`AmountTooLarge`; then with `hash` and the `fee` paid).
 
 ### Fixed
 
+- Only the node's own "not found" answer (`NOT_FOUND`) means that an account, token or transaction does not exist: previously any error whose message said "not found" did. An answer without a CCD balance is a `ProviderError`; previously the balance read as 0.
 - A send that fails without the node refusing it (e.g. the connection drops) throws `TransactionResultUnknownError` with the transaction's hash: it may have reached the node. Previously the node client's error came through without a hash.
 - A sent transaction is never lost (Tether's rule M4). Once the node has accepted it, a result that cannot be read throws `TransactionResultUnknownError` (new, extends `WdkError`, with `hash` and `cause`): when the node cannot be asked while waiting for finalization (previously the node's error, without the hash), when its answer has no outcome (previously a plain `Error`), or when a successful transaction's fee cannot be read (previously reported as `fee: 0`). `TransactionRejectedError` also has the `fee` paid.
 - `getTransactionReceipt` returns `null` only when the node does not know the hash; if the node cannot be asked, it throws the node's error. Previously it returned `null` for both, so "unknown" and "node down" looked the same.

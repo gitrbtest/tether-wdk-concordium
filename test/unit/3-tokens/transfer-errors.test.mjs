@@ -47,8 +47,8 @@ async function attempt (transfer, chain = {}, call = (account) => account.transf
 
 /** Checks the error is a ConcordiumTransferError (and so WDK's TransferError) with `reason`. */
 function isTransferError (error, reason) {
-  assert.ok(error instanceof ConcordiumTransferError, `a ConcordiumTransferError, not ${error?.name}: ${error?.message}`)
-  assert.ok(error instanceof TransferError, 'and WDK\'s own TransferError')
+  assert.equal(error?.constructor, ConcordiumTransferError, `a ConcordiumTransferError, not ${error?.name}: ${error?.message}`)
+  assert.equal(error instanceof TransferError, true, 'and WDK\'s own TransferError')
   assert.equal(error.reason, reason, error.message)
 }
 
@@ -119,7 +119,7 @@ test('transfer: refused on chain because the token was paused in that moment', a
     outcome: rejection('UPEU', 'operationNotPermitted', { reason: 'token operations paused' })
   })
   isTransferError(error, R.TOKEN_PAUSED)
-  assert.ok(error.hash)
+  assert.equal(error.hash, '5e'.repeat(32))
 })
 
 // Step 4: the chain's other token refusals.
@@ -143,14 +143,14 @@ test('transfer: refused on chain, and the rules now do not say why: OPERATION_NO
     outcome: rejection('UPEU', 'operationNotPermitted', { address: UPEU_GOVERNANCE, reason: 'recipient in deny list' })
   })
   isTransferError(error, R.OPERATION_NOT_PERMITTED)
-  assert.match(error.message, /UPEU does not permit it for .* \("recipient in deny list"\)/)
+  assert.equal(error.message, `The chain refused the transfer: UPEU does not permit it for ${UPEU_GOVERNANCE} ("recipient in deny list").`)
 })
 
 // Step 4: anything else the chain says.
 test('transfer: refused on chain for another reason: REJECTED, with the chain\'s reason kept', async () => {
   const { error } = await attempt({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1n }, { outcome: { tag: 'OutOfEnergy' } })
   isTransferError(error, R.REJECTED)
-  assert.match(error.message, /OutOfEnergy/)
+  assert.equal(error.message, 'The chain refused the transfer: it was rejected (OutOfEnergy).')
   assert.deepEqual(error.rejectReason, { tag: 'OutOfEnergy' })
 })
 
@@ -162,7 +162,7 @@ test('buildSponsorableTransfer: checked first, with the sponsor paying the fee',
     { accounts: { [SPONSOR]: poorSponsor } }, (account) => account.buildSponsorableTransfer({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1n, sponsorAddress: SPONSOR }))
   isTransferError(error, R.INSUFFICIENT_BALANCE)
   assert.equal(error.reasons[0].account, SPONSOR)
-  assert.match(error.message, /^The sponsor pays the fee/)
+  assert.equal(error.message, 'The sponsor pays the fee of 5.572434 CCD but holds 0.000001 CCD.')
 })
 
 test('submitSponsored: refused on chain: the reason, for the transaction\'s own sender', async () => {
@@ -187,9 +187,9 @@ test('sendTransaction: too little CCD for the amount and the fee: WDK\'s INSUFFI
   const poor = { ccd: '1000000', tokens: [] }
   const { error, node } = await attempt(null, { accounts: { [TEST_ACCOUNT]: poor } },
     (account) => account.sendTransaction({ to: UPEU_GOVERNANCE, value: 1000000n }))
-  assert.ok(error instanceof TransactionError, `${error?.name}: ${error?.message}`)
+  assert.equal(error?.constructor, TransactionError, `${error?.name}: ${error?.message}`)
   assert.equal(error.reason, TransactionErrorReason.INSUFFICIENT_BALANCE)
-  assert.match(error.message, /^This account holds 1 CCD; the transfer needs [\d.]+ CCD \(1 plus a fee of [\d.]+\)\.$/)
+  assert.equal(error.message, 'This account holds 1 CCD; the transfer needs 4.565504 CCD (1 plus a fee of 3.565504).')
   assert.equal(node.sent.length, 0)
 })
 
@@ -334,3 +334,62 @@ test('submitSponsored: the connection drops while sending: TransactionResultUnkn
     dispose()
   }
 })
+
+// CIS-2: the contract refuses in the moment between the check and the transfer. Nothing is sent.
+test('transfer: a CIS-2 dry run that fails after the check is a WdkError, and nothing is sent', async () => {
+  for (const [later, message] of [
+    [{ tag: 'failure', reason: { tag: 'RejectedReceive' } }, 'CIS-2 transfer dry-run failed: RejectedReceive'],
+    [{ tag: 'failure' }, 'CIS-2 transfer dry-run failed: see node']
+  ]) {
+    const node = tokenChain()
+    const { account, dispose } = await testAccount(node)
+    let runs = 0
+    account._cis2QuoteTransfer = async () => ({ fee: 1n }) // the quote itself is covered by the live tests
+    account._cis2Contract = async () => ({
+      balanceOf: async () => 100n,
+      dryRun: { transfer: async () => (++runs === 1 ? { tag: 'success', usedEnergy: { value: 1000n } } : later) }
+    })
+    try {
+      await assert.rejects(account.transfer({ token: 'cis2:12754:0:01', recipient: UPEU_GOVERNANCE, amount: 5n }),
+        (e) => e.constructor === WdkError && e.message === message)
+      assert.equal(node.sent.length, 0)
+    } finally {
+      dispose()
+    }
+  }
+})
+
+// Step 4: a CIS-2 contract's refusal on chain, and the paying account short of CCD.
+for (const [what, outcome, reason, message] of [
+  ['a standard CIS-2 refusal, in words', { tag: 'RejectedReceive', rejectReason: -42000002 }, R.CONTRACT_REFUSED, 'the token\'s contract refused it: not enough of the token.'],
+  ['a contract\'s own refusal, with its code', { tag: 'RejectedReceive', rejectReason: -7 }, R.CONTRACT_REFUSED, 'the token\'s contract refused it: code -7.'],
+  ['too little CCD', { tag: 'AmountTooLarge' }, R.INSUFFICIENT_BALANCE, 'the paying account holds too little CCD.'],
+  ['a token reason the module does not know', rejection('TN', 'somethingNew'), R.REJECTED, 'TN refused it (somethingNew).']
+]) {
+  test(`transfer: refused on chain: ${what}`, async () => {
+    const { error } = await attempt({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1n }, { outcome })
+    isTransferError(error, reason)
+    assert.equal(error.message, `The chain refused the transfer: ${message}`)
+    assert.deepEqual([error.hash, error.fee, error.rejectReason], ['5e'.repeat(32), 4647253n, outcome])
+  })
+}
+
+// Sponsored transfers, in both signing orders: the transaction sent carries both signatures, and the result its hash.
+for (const [order, first, second] of [
+  ['the sender first', 'signAsAccountToBeSponsored', 'signAsSponsorSigned'],
+  ['the sponsor first', 'signAsSponsorToBeSigned', 'signAsAccountPreSponsored']
+]) {
+  test(`submitSponsored: signed by ${order}: sent once, with both signatures`, async () => {
+    const node = tokenChain()
+    const { account, dispose } = await testAccount(node) // this test signs both
+    try {
+      const built = await account.buildSponsorableTransfer({ token: 'TN', recipient: UPEU_GOVERNANCE, amount: 1000000n, sponsorAddress: TEST_ACCOUNT })
+      const complete = await account[second](await account[first](built))
+      assert.deepEqual(await account.submitSponsored(complete), { hash: '5e'.repeat(32), fee: 4647253n })
+      assert.equal(node.sent.length, 1)
+      assert.deepEqual(Object.keys(node.sent[0].signatures), ['sender', 'sponsor'])
+    } finally {
+      dispose()
+    }
+  })
+}

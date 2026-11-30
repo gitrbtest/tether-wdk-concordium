@@ -188,11 +188,11 @@ export const ConcordiumTransferErrorReason: {
  * WDK's TransferError with Concordium's reasons.
  */
 export class ConcordiumTransferError extends TransferError {
-  constructor(message: string, options: { reason: ConcordiumTransferErrorReason; reasons?: TransferCheck['reasons']; hash?: string; rejectReason?: RejectReason; fee?: bigint; cause?: unknown });
+  constructor(message: string, options: { reason: ConcordiumTransferErrorReason; reasons?: TransferProblem[]; hash?: string; rejectReason?: RejectReason; fee?: bigint; cause?: unknown });
   /** The first reason. */
   reason: ConcordiumTransferErrorReason;
   /** Every reason found, each with a plain message and the account it concerns. */
-  reasons: TransferCheck['reasons'];
+  reasons: TransferProblem[];
   /** The transaction's hash, only when it was sent and the chain refused it. */
   hash: string | null;
   /** The chain's own reject reason, when it refused it. */
@@ -227,13 +227,22 @@ export interface CheckTransferOptions {
   sponsorAddress?: string;
 }
 
+/** One reason a token transfer cannot happen. */
+export interface TransferProblem {
+  reason: ConcordiumTransferErrorReason;
+  /** The reason in plain words. */
+  message: string;
+  /** The Base58 address of the account it concerns. */
+  account?: string;
+}
+
 /** What checkTransfer found. */
 export interface TransferCheck {
   /** true: nothing found that would refuse the transfer. */
   ok: boolean;
   /** Every problem found, each with a plain message and the account it concerns. */
-  reasons: Array<{ reason: ConcordiumTransferErrorReason; message: string; account?: string }>;
-  /** The fee in microCCD, when it could be worked out. */
+  reasons: TransferProblem[];
+  /** The fee in microCCD, when it could be worked out (for a sponsored transfer, what the sponsor would pay). */
   fee: bigint | null;
 }
 
@@ -295,7 +304,7 @@ export class WalletAccountReadOnlyConcordium extends WalletAccountReadOnly {
    * (with success, fee, block and Concordium's blockHash). WDK's waitForTransaction builds on it. Concordium has no
    * 'dropped': a transaction that never lands stops being known, and waitForTransaction ends with TimeoutError.
    * @throws {NoSuchElementError} If the node does not know the transaction.
-   * @throws {ProviderError} If the node could not be asked.
+   * @throws {ProviderError} If the node could not be asked, or its answer cannot be read.
    */
   getTransaction(hash: string): Promise<ConcordiumTransactionReceipt>;
   /** How often waitForTransaction asks, in ms: 2000 (Concordium makes a block about every 2 seconds). */
@@ -368,7 +377,7 @@ export class WalletAccountConcordium extends WalletAccountReadOnlyConcordium imp
   signAsSponsorToBeSigned(tx: SponsoredTransactionJSON): Promise<SponsoredTransactionJSON>;
   /** (4) sponsor signs an account-signed transaction — result is complete. */
   signAsSponsorSigned(tx: SponsoredTransactionJSON): Promise<SponsoredTransactionJSON>;
-  /** Broadcast a fully-signed sponsored transaction (both signatures present). */
+  /** Broadcast a fully-signed sponsored transaction (both signatures present). Its fee is the sender's, 0: getTransaction gives what the sponsor paid. */
   submitSponsored(tx: SponsoredTransactionJSON): Promise<TransactionResult>;
 }
 
