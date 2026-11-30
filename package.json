@@ -76,7 +76,8 @@
   },
   "standard": {
     "ignore": [
-      "bare.js"
+      "bare.js",
+      "identity/**"
     ]
   }
 }
