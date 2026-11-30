@@ -2,9 +2,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DisposalError } from '@tetherto/wdk-wallet'
-import WalletManagerConcordium from '../../index.js'
+import WalletManagerConcordium from '../../../index.js'
 import * as sdk from '@concordium/web-sdk'
-import { makeManager, ACCOUNT_PATH, CONFIG, TEST_SEED } from '../helpers.mjs'
+import { makeManager, ACCOUNT_PATH, CONFIG, TEST_SEED } from '../../helpers.mjs'
 
 test('dispose zeroes the seed bytes and drops the seed', () => {
   const manager = makeManager()

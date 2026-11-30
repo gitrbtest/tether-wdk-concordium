@@ -1,4 +1,7 @@
-import { WalletAccountReadOnly, NotImplementedError, WdkError } from '@tetherto/wdk-wallet'
+import {
+  WalletAccountReadOnly, NotImplementedError, InvalidTokenError, NoSuchElementError, ProviderError, ProviderErrorReason,
+  TransferError, TransferErrorReason, ValueError, WdkError
+} from '@tetherto/wdk-wallet'
 import * as sdk from '@concordium/web-sdk'
 import * as plt from '@concordium/web-sdk/plt'
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs'
@@ -10,6 +13,7 @@ import { parseConfig } from './config.js'
 /** @typedef {import('@tetherto/wdk-wallet').TransferResult} TransferResult */
 /** @typedef {import('@concordium/web-sdk').BlockItemStatus} BlockItemStatus */
 /** @typedef {import('@concordium/web-sdk').ConcordiumGRPCClient} ConcordiumGRPCClient */
+/** @typedef {import('@concordium/web-sdk').RejectReason} RejectReason */
 /** @typedef {import('@concordium/web-sdk/plt').Token.Type} PltToken */
 /** @typedef {import('./config.js').WalletManagerConcordiumConfig} WalletManagerConcordiumConfig */
 
@@ -86,8 +90,154 @@ export class Cis2MetadataError extends WdkError {
 }
 
 /**
- * A Concordium account that can only read: its address, CCD and token balances, fee quotes, transaction receipts,
- * CIS-2 metadata and message-signature checks. It holds no keys, so it cannot sign or send.
+ * A token's rules, as the chain holds them. For a PLT: whether it is paused, and whether it keeps an allow list (only
+ * accounts on it may send or receive) and a deny list (accounts on it may not). A CIS-2 token has no standard rules (its
+ * contract decides when transferring), so every rule is null.
+ *
+ * @typedef {Object} TokenRules
+ * @property {'plt' | 'cis2'} kind - Whether the token is a protocol-level token or a CIS-2 contract token.
+ * @property {string} token - The token's identifier, e.g. 'UPEU' (as the chain spells it) or 'cis2:12754:0:01'.
+ * @property {string | null} name - The token's name.
+ * @property {number | null} decimals - The token's number of decimals.
+ * @property {bigint | null} totalSupply - The token's total supply, in base units.
+ * @property {boolean | null} paused - Whether the token is paused: no transfers until its issuer resumes it.
+ * @property {boolean | null} allowList - Whether the token keeps an allow list.
+ * @property {boolean | null} denyList - Whether the token keeps a deny list.
+ * @property {boolean | null} mintable - Whether more of the token can be made.
+ * @property {boolean | null} burnable - Whether the token can be destroyed.
+ * @property {string | null} governanceAccount - The account that manages the token (its lists, pausing).
+ * @property {string | null} metadataUrl - The URL of the token's metadata.
+ */
+
+/**
+ * One account's standing with a token.
+ *
+ * @typedef {Object} TokenAccountStatus
+ * @property {string} token - The token's identifier.
+ * @property {string} address - The account's Base58 address.
+ * @property {boolean} exists - Whether the account is on chain.
+ * @property {bigint} balance - The account's balance, in the token's base units (0 for an account not on chain).
+ * @property {boolean | null} onAllowList - Whether the account is on the allow list; null if the token keeps none.
+ * @property {boolean | null} onDenyList - Whether the account is on the deny list; null if the token keeps none.
+ */
+
+/**
+ * The options to check a token transfer.
+ *
+ * @typedef {Object} CheckTransferOptions
+ * @property {string} token - The token: a PLT symbol, or 'cis2:<index>:<subindex>:<tokenIdHex>'.
+ * @property {string} recipient - The recipient's Base58 address.
+ * @property {number | bigint | string} amount - The amount, in the token's base units.
+ * @property {string} [sponsorAddress] - For a sponsored transfer: the sponsor, who pays the fee.
+ */
+
+/**
+ * One reason a token transfer cannot happen.
+ *
+ * @typedef {Object} TransferProblem
+ * @property {string} reason - The reason (a ConcordiumTransferErrorReason value).
+ * @property {string} message - The reason in plain words.
+ * @property {string} [account] - The Base58 address of the account it concerns.
+ */
+
+/**
+ * What a transfer check found.
+ *
+ * @typedef {Object} TransferCheck
+ * @property {boolean} ok - True if nothing was found that would refuse the transfer.
+ * @property {TransferProblem[]} reasons - Every problem found.
+ * @property {bigint | null} fee - The fee, in microCCD, when it could be worked out.
+ */
+
+/**
+ * WDK's standard transaction receipt, with Concordium's block reference.
+ *
+ * @typedef {Object} ConcordiumTransactionReceipt
+ * @property {string} hash - The transaction's hash.
+ * @property {'pending' | 'final'} finality - 'pending' (received, or in a block not yet final) or 'final'.
+ * @property {boolean} [success] - Once final: false if the chain rejected the transaction (its fee was still charged).
+ * @property {number} [block] - Once final: the block's height.
+ * @property {bigint} [fee] - Once final: the fee, in microCCD; for a sponsored transaction, what the sponsor paid.
+ * @property {string} [blockHash] - Once final: the block's hash.
+ */
+
+/**
+ * Why a token transfer cannot happen: WDK's own transfer reasons, plus Concordium's token rules.
+ *
+ *   INSUFFICIENT_BALANCE        the account that pays the fee (this one, or the sponsor) holds too little CCD for it
+ *   INSUFFICIENT_TOKEN_BALANCE  this account holds too little of the token
+ *   INVALID_AMOUNT              the amount is not a whole number of base units above 0
+ *   TOKEN_PAUSED                the token is paused: no transfers until its issuer resumes it
+ *   SENDER_NOT_FOUND            this account is not on chain yet
+ *   RECIPIENT_NOT_FOUND         there is no account at the recipient's address
+ *   SPONSOR_NOT_FOUND           there is no account at the sponsor's address
+ *   SENDER_NOT_ON_ALLOW_LIST    the token keeps an allow list, and this account is not on it
+ *   RECIPIENT_NOT_ON_ALLOW_LIST the token keeps an allow list, and the recipient is not on it
+ *   SENDER_ON_DENY_LIST         this account is on the token's deny list
+ *   RECIPIENT_ON_DENY_LIST      the recipient is on the token's deny list
+ *   CONTRACT_REFUSED            a CIS-2 token's contract would refuse the transfer (its own rules)
+ *
+ * And, only when the chain itself refused a transfer that was sent (`transfer`, `submitSponsored`):
+ *
+ *   OPERATION_NOT_PERMITTED     the token refused it, and its rules as they are now do not say why (the chain's own
+ *                               words are in the message; e.g. the issuer changed a rule and changed it back)
+ *   REJECTED                    the chain refused it for another reason (its reject reason is on the error)
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+export const ConcordiumTransferErrorReason = Object.freeze({
+  ...TransferErrorReason,
+  INVALID_AMOUNT: 'INVALID_AMOUNT',
+  TOKEN_PAUSED: 'TOKEN_PAUSED',
+  SENDER_NOT_FOUND: 'SENDER_NOT_FOUND',
+  RECIPIENT_NOT_FOUND: 'RECIPIENT_NOT_FOUND',
+  SPONSOR_NOT_FOUND: 'SPONSOR_NOT_FOUND',
+  SENDER_NOT_ON_ALLOW_LIST: 'SENDER_NOT_ON_ALLOW_LIST',
+  RECIPIENT_NOT_ON_ALLOW_LIST: 'RECIPIENT_NOT_ON_ALLOW_LIST',
+  SENDER_ON_DENY_LIST: 'SENDER_ON_DENY_LIST',
+  RECIPIENT_ON_DENY_LIST: 'RECIPIENT_ON_DENY_LIST',
+  CONTRACT_REFUSED: 'CONTRACT_REFUSED',
+  OPERATION_NOT_PERMITTED: 'OPERATION_NOT_PERMITTED',
+  REJECTED: 'REJECTED'
+})
+
+/**
+ * The error a token transfer is reported with when it cannot happen (nothing was sent), or when the chain refused it
+ * (`hash` is set, and its fee was charged).
+ */
+export class ConcordiumTransferError extends TransferError {
+  /**
+   * Creates a new Concordium transfer error.
+   *
+   * @param {string} message - The error's message.
+   * @param {Object} options - The error's details.
+   * @param {string} options.reason - The first reason (a ConcordiumTransferErrorReason value).
+   * @param {TransferProblem[]} [options.reasons] - Every reason found.
+   * @param {string} [options.hash] - The transaction's hash, when it was sent and the chain refused it.
+   * @param {RejectReason} [options.rejectReason] - The chain's own reject reason, when it refused it.
+   * @param {bigint} [options.fee] - The fee charged, in microCCD, when the chain refused it and it is known.
+   * @param {unknown} [options.cause] - The underlying error, when there is one.
+   */
+  constructor (message, { reason, reasons, hash, rejectReason, fee, cause } = {}) {
+    super(message, { reason, cause })
+    this.name = 'ConcordiumTransferError'
+    this.reasons = reasons ?? [{ reason, message }]
+    this.hash = hash ?? null
+    this.rejectReason = rejectReason ?? null
+    this.fee = fee
+  }
+}
+
+/** The standard CIS-2 refusals (the contract's reject codes), in plain words. */
+export const CIS2_REFUSALS = {
+  [-42000001]: 'the token id is not known to the contract',
+  [-42000002]: 'not enough of the token',
+  [-42000003]: 'not authorised'
+}
+
+/**
+ * A Concordium account that can only read: its address, CCD and token balances, fee quotes, transaction status,
+ * CIS-2 metadata, token rules, transfer checks and message-signature checks. It holds no keys, so it cannot sign or send.
  *
  * @example
  * const readOnly = await account.toReadOnlyAccount()
@@ -209,16 +359,62 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
     return s.verifyMessageSignature(message, JSON.parse(signature), info)
   }
 
+  // WDK describes every chain's transactions in the same words. The node says a transaction is received (waiting for a
+  // block), committed (in a block, not final yet) or finalized (for good):
+  //   received, committed  ->  'pending' (WDK's 'confirmed' means "reversible only under extreme conditions", which
+  //                            committed is not; Concordium is final within seconds anyway)
+  //   finalized            ->  'final', with success (false if the chain rejected it), fee and block
+  //   not known            ->  NoSuchElementError, as WDK specifies for an unknown hash
+  // WDK's 'dropped' has no Concordium counterpart: a transaction that never lands just stops being known, and
+  // waitForTransaction then ends with WDK's TimeoutError.
+
   /**
-   * Returns a normalized, finality-based receipt for a transaction. Not supported by this module: it always throws; use
-   * `getTransactionReceipt`.
+   * How often `waitForTransaction` asks, in milliseconds: Concordium makes a block about every 2 seconds. The time budget
+   * stays WDK's.
    *
-   * @param {string} _hash - The transaction's hash.
-   * @returns {Promise<never>} Never returns.
-   * @throws {NotImplementedError} Always.
+   * @type {number}
    */
-  async getTransaction (_hash) {
-    throw new NotImplementedError('getTransaction is not supported. Use getTransactionReceipt.')
+  get defaultWaitInterval () { return 2000 }
+
+  /**
+   * Returns a normalized, finality-based receipt for a transaction. `waitForTransaction` builds on it.
+   *
+   * @param {string} hash - The transaction's hash, as hex.
+   * @returns {Promise<ConcordiumTransactionReceipt>} The receipt.
+   * @throws {NoSuchElementError} If the node does not know the transaction.
+   * @throws {ProviderError} If the node could not be asked, or its answer is not one it should give.
+   * @throws {ValueError} If the hash is not a transaction hash.
+   */
+  async getTransaction (hash) {
+    const s = this._sdk
+    let transactionHash
+    try { transactionHash = s.TransactionHash.fromHexString(hash) } catch {
+      throw new ValueError('hash must be a transaction hash (64 hex characters).')
+    }
+    const client = await this._getClient()
+    const askNode = async (question) => {
+      try {
+        return await question()
+      } catch (e) {
+        if (isNotFound(e)) throw new NoSuchElementError(`The node does not know transaction ${hash}.`)
+        throw new ProviderError(`The node could not be asked: ${e?.message ?? e}`, { reason: ProviderErrorReason.NETWORK_ERROR, cause: e })
+      }
+    }
+    const status = await askNode(() => client.getBlockItemStatus(transactionHash))
+    if (status?.status === 'received' || status?.status === 'committed') return { hash, finality: 'pending' }
+    if (status?.status !== 'finalized') {
+      throw new ProviderError(`The node gave an unexpected status: ${JSON.stringify(status?.status)}.`, { reason: ProviderErrorReason.INTERNAL_SERVER_ERROR })
+    }
+    const { blockHash, summary } = status.outcome
+    const info = await askNode(() => client.getBlockInfo(blockHash))
+    return {
+      hash,
+      finality: 'final',
+      success: !s.isRejectTransaction(summary),
+      block: Number(info.blockHeight),
+      fee: feePaid(summary),
+      blockHash: s.BlockHash.toHexString(blockHash)
+    }
   }
 
   /**
@@ -326,6 +522,227 @@ export default class WalletAccountReadOnlyConcordium extends WalletAccountReadOn
       throw new Cis2MetadataError(`The metadata of ${tokenAddress} at ${url} is not a JSON object.`, { url, status })
     }
     return { url, metadata }
+  }
+
+  // Protocol-level tokens (PLTs) can restrict who may hold or move them: a token may keep an allow list (only accounts on
+  // it may send or receive), a deny list (accounts on it may not), and may be paused. These reads let a wallet see the
+  // rules before it offers a transfer. CIS-2 tokens have no standard rules: their contract decides when a transfer is
+  // made, so their rules read as null ("not known").
+
+  /**
+   * Returns a token's rules, as the chain holds them now.
+   *
+   * @param {string} tokenAddress - The token: a PLT symbol, or 'cis2:<index>:<subindex>:<tokenIdHex>'.
+   * @returns {Promise<TokenRules>} The token's rules.
+   * @throws {InvalidTokenError} If there is no such PLT on this network.
+   * @throws {Error} If the token identifier cannot be read, or the node cannot be asked.
+   */
+  async getTokenRules (tokenAddress) {
+    const ref = parseTokenRef(tokenAddress)
+    if (ref.kind === 'cis2') {
+      return {
+        kind: 'cis2',
+        token: String(tokenAddress).trim(),
+        name: null,
+        decimals: null,
+        totalSupply: null,
+        paused: null,
+        allowList: null,
+        denyList: null,
+        mintable: null,
+        burnable: null,
+        governanceAccount: null,
+        metadataUrl: null
+      }
+    }
+    const tok = await this._pltToken(ref)
+    const m = tok.moduleState ?? {}
+    const governance = m.governanceAccount?.address ?? m.governanceAccount
+    return {
+      kind: 'plt',
+      token: tok.info.id.value,
+      name: m.name ?? null,
+      decimals: tokenDecimals(tok) ?? null,
+      totalSupply: tok.info.state?.totalSupply ? BigInt(tok.info.state.totalSupply.value) : null,
+      paused: m.paused === true,
+      allowList: m.allowList === true,
+      denyList: m.denyList === true,
+      mintable: m.mintable === true,
+      burnable: m.burnable === true,
+      governanceAccount: governance ? governance.toString() : null,
+      metadataUrl: m.metadata?.url ?? null
+    }
+  }
+
+  /**
+   * Returns one account's standing with a token: whether it is on chain, its balance, and whether it is on the token's
+   * allow list and deny list.
+   *
+   * @param {string} tokenAddress - The token, as `getTokenRules` takes it.
+   * @param {string} [address] - The account's Base58 address (default: this account).
+   * @returns {Promise<TokenAccountStatus>} The account's standing.
+   * @throws {InvalidTokenError} If there is no such PLT on this network.
+   * @throws {Error} If the token identifier or the address cannot be read, or the node cannot be asked.
+   */
+  async getTokenAccountStatus (tokenAddress, address) {
+    const s = this._sdk
+    const who = address ?? await this.getAddress()
+    const accountAddress = s.AccountAddress.fromBase58(who)
+    const ref = parseTokenRef(tokenAddress)
+    if (ref.kind === 'cis2') {
+      const exists = await this._accountExists(accountAddress)
+      const contract = await this._cis2Contract(ref)
+      const balance = exists ? BigInt(await contract.balanceOf({ tokenId: ref.tokenId, address: accountAddress })) : 0n
+      return { token: String(tokenAddress).trim(), address: who, exists, balance, onAllowList: null, onDenyList: null }
+    }
+    return this._pltStanding(await this._pltToken(ref), who)
+  }
+
+  // An account's standing with a PLT already read, plus its CCD balance (`ccd`, not enumerable).
+  /** @private */
+  async _pltStanding (tok, who) {
+    const m = tok.moduleState ?? {}
+    const client = await this._getClient()
+    let info
+    try {
+      info = await client.getAccountInfo(this._sdk.AccountAddress.fromBase58(who))
+    } catch (e) {
+      if (!isNotFound(e)) throw e
+    }
+    // The account's entry for this token (none if it never held it); its module state holds its list memberships.
+    const entry = info?.accountTokens?.find((t) => t.id.value === tok.info.id.value)
+    const memberships = entry?.state?.moduleState ? plt.Cbor.decode(entry.state.moduleState, 'TokenModuleAccountState') : {}
+    const standing = {
+      token: tok.info.id.value,
+      address: who,
+      exists: info !== undefined,
+      balance: entry ? BigInt(entry.state.balance.value) : 0n,
+      onAllowList: m.allowList === true ? memberships.allowList === true : null,
+      onDenyList: m.denyList === true ? memberships.denyList === true : null
+    }
+    Object.defineProperty(standing, 'ccd', { value: info ? BigInt(info.accountAmount?.microCcdAmount ?? 0n) : 0n })
+    return standing
+  }
+
+  /**
+   * Checks a token transfer from this account before sending it: every reason it would be refused, with nothing sent and
+   * no fee spent. For a PLT: the pause, the amount, both accounts, the balance, and the allow and deny lists. For a CIS-2
+   * token: the accounts, the balance, and a dry run of the transfer. For both: the fee, and whether the account that pays
+   * it holds enough CCD. The rules can change between this check and the transfer, which then fails on chain with a reason.
+   *
+   * @param {CheckTransferOptions} options - The transfer to check.
+   * @returns {Promise<TransferCheck>} Every problem found, and the fee.
+   * @throws {InvalidTokenError} If there is no such PLT on this network.
+   * @throws {ValueError} If the recipient (or the sponsor) is not an account address.
+   * @throws {WdkError} If a PLT's decimals cannot be determined.
+   * @throws {Error} If the token identifier cannot be read, the transfer cannot be priced, or the node cannot be asked.
+   */
+  async checkTransfer ({ token, recipient, amount, sponsorAddress } = {}) {
+    const R = ConcordiumTransferErrorReason
+    const reasons = []
+    const add = (reason, message, account) => reasons.push({ reason, message, ...(account ? { account } : {}) })
+    for (const [what, address] of [['recipient', recipient], ['sponsorAddress', sponsorAddress]]) {
+      if (what === 'sponsorAddress' && address === undefined) continue
+      try { this._sdk.AccountAddress.fromBase58(address) } catch { throw new ValueError(`${what} must be an account address (Base58).`) }
+    }
+    let value = null
+    try { value = BigInt(amount) } catch { /* reported below */ }
+    if (value === null || value <= 0n) add(R.INVALID_AMOUNT, 'The amount must be a whole number of the token\'s base units, above 0.')
+
+    const sender = await this.getAddress()
+    const ref = parseTokenRef(token)
+    let payerCcd // the CCD of the account that pays the fee, when read on the way
+    let canQuote = value !== null && value > 0n
+    if (ref.kind === 'plt') {
+      const tok = await this._pltToken(ref)
+      const m = tok.moduleState ?? {}
+      const name = tok.info.id.value
+      const decimals = tokenDecimals(tok)
+      if (decimals == null) throw new WdkError('checkTransfer: could not determine PLT decimals.')
+      if (m.paused === true) add(R.TOKEN_PAUSED, `${name} is paused: no transfers are possible until its issuer resumes it.`)
+      const [from, to] = await Promise.all([this._pltStanding(tok, sender), this._pltStanding(tok, recipient)])
+      if (!from.exists) {
+        add(R.SENDER_NOT_FOUND, 'This account is not on chain yet.', sender)
+        canQuote = false
+      } else if (value !== null && value > 0n && from.balance < value) {
+        add(R.INSUFFICIENT_TOKEN_BALANCE, `This account holds ${units(from.balance, decimals)} ${name}; ${units(value, decimals)} is needed.`, sender)
+      }
+      if (!to.exists) add(R.RECIPIENT_NOT_FOUND, 'There is no account at the recipient\'s address.', recipient)
+      for (const [party, standing, address] of [['SENDER', from, sender], ['RECIPIENT', to, recipient]]) {
+        if (!standing.exists) continue
+        const who = party === 'SENDER' ? 'This account' : 'The recipient'
+        if (standing.onDenyList === true) add(R[`${party}_ON_DENY_LIST`], `${who} is on ${name}'s deny list.`, address)
+        if (standing.onAllowList === false) add(R[`${party}_NOT_ON_ALLOW_LIST`], `${who} is not on ${name}'s allow list.`, address)
+      }
+      if (!sponsorAddress) payerCcd = from.exists ? from.ccd : undefined
+    } else {
+      const s = this._sdk
+      const [fromExists, toExists] = await Promise.all([
+        this._accountExists(s.AccountAddress.fromBase58(sender)), this._accountExists(s.AccountAddress.fromBase58(recipient))])
+      if (!fromExists) add(R.SENDER_NOT_FOUND, 'This account is not on chain yet.', sender)
+      if (!toExists) add(R.RECIPIENT_NOT_FOUND, 'There is no account at the recipient\'s address.', recipient)
+      canQuote = canQuote && fromExists && toExists
+      if (canQuote) {
+        const contract = await this._cis2Contract(ref)
+        const balance = BigInt(await contract.balanceOf({ tokenId: ref.tokenId, address: s.AccountAddress.fromBase58(sender) }))
+        if (balance < value) {
+          add(R.INSUFFICIENT_TOKEN_BALANCE, `This account holds ${balance} of the token (base units); ${value} is needed.`, sender)
+          canQuote = false
+        } else {
+          const transfer = { tokenId: ref.tokenId, tokenAmount: value, from: s.AccountAddress.fromBase58(sender), to: s.AccountAddress.fromBase58(recipient) }
+          const dry = await contract.dryRun.transfer(transfer.from, transfer)
+          if (dry?.tag && dry.tag !== 'success') {
+            const code = dry?.reason?.rejectReason ?? dry?.returnValue
+            const why = CIS2_REFUSALS[Number(code)] ?? dry?.reason?.tag ?? 'see the node'
+            add(R.CONTRACT_REFUSED, `The token's contract would refuse this transfer: ${why}.`)
+            canQuote = false
+          }
+        }
+      }
+    }
+
+    // The fee, and whether the account that pays it holds enough CCD.
+    let fee = null
+    if (canQuote && !reasons.some((r) => r.reason === R.RECIPIENT_NOT_FOUND)) {
+      ({ fee } = await this.quoteTransfer({ token, recipient, amount: value }))
+      const payer = sponsorAddress ?? sender
+      if (payerCcd === undefined) {
+        try {
+          payerCcd = await this.getBalanceForAddress(payer)
+        } catch (e) {
+          if (!(e instanceof AccountNotCreatedError)) throw e
+          if (sponsorAddress) add(R.SPONSOR_NOT_FOUND, 'There is no account at the sponsor\'s address.', sponsorAddress)
+        }
+      }
+      if (payerCcd !== undefined && payerCcd < fee) {
+        const who = sponsorAddress ? 'The sponsor' : 'This account'
+        add(R.INSUFFICIENT_BALANCE, `${who} pays the fee of ${units(fee, 6)} CCD but holds ${units(payerCcd, 6)} CCD.`, payer)
+      }
+    }
+    return { ok: reasons.length === 0, reasons, fee }
+  }
+
+  // The PLT a reference names, read from the chain.
+  /** @private */
+  async _pltToken (ref) {
+    const client = await this._getClient()
+    try {
+      return await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol))
+    } catch (e) {
+      if (isNotFound(e)) throw new InvalidTokenError(`There is no protocol-level token "${ref.symbol}" on this network.`)
+      throw e
+    }
+  }
+
+  /** @private */
+  async _accountExists (accountAddress) {
+    try {
+      await (await this._getClient()).getAccountInfo(accountAddress)
+      return true
+    } catch (e) {
+      if (isNotFound(e)) return false
+      throw e
+    }
   }
 
   /** @private */
@@ -437,4 +854,40 @@ export function tokenDecimals (tok) {
     tok?.info?.state?.decimals ??
     tok?.moduleState?.decimals ??
     tok?.info?.moduleState?.decimals
+}
+
+/**
+ * Returns the fee a final transaction cost: for a sponsored one, what the sponsor paid (the sender pays 0).
+ *
+ * @param {Object} summary - The transaction's summary, as Concordium's SDK returns it.
+ * @returns {bigint} The fee, in microCCD.
+ */
+function feePaid (summary) {
+  const cost = summary?.sponsor?.cost ?? summary?.cost
+  try { return BigInt(cost?.microCcdAmount ?? cost ?? 0n) } catch { return 0n }
+}
+
+/**
+ * Returns an amount in base units as a decimal number for people, e.g. `units(1500000n, 6)` is '1.5'.
+ *
+ * @param {bigint} value - The amount, in base units.
+ * @param {number} decimals - The number of decimals.
+ * @returns {string} The decimal number.
+ */
+export function units (value, decimals) {
+  const negative = value < 0n
+  const digits = (negative ? -value : value).toString().padStart(decimals + 1, '0')
+  const whole = decimals ? digits.slice(0, -decimals) : digits
+  const fraction = decimals ? digits.slice(-decimals).replace(/0+$/, '') : ''
+  return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`
+}
+
+/**
+ * Returns whether an error is the node's "not found" answer: no such account, token or transaction.
+ *
+ * @param {unknown} e - The error.
+ * @returns {boolean} True if it is.
+ */
+function isNotFound (e) {
+  return e?.code === 'NOT_FOUND' || e?.code === 5 || /not found/i.test(e?.message ?? '')
 }

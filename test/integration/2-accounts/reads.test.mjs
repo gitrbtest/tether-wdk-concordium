@@ -4,8 +4,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { makeManager, ACCOUNT_PATH, KNOWN_ADDRESS, PLT_TOKEN, CIS2_TOKEN } from './helpers.mjs'
-import { Cis2MetadataError } from '../../index.js'
+import { makeManager, ACCOUNT_PATH, KNOWN_ADDRESS, PLT_TOKEN, CIS2_TOKEN } from '../helpers.mjs'
+import { Cis2MetadataError } from '../../../index.js'
 
 /** The metadata URL the test CIS-2 token's contract publishes on chain (read from testnet, 28 Nov 2026). */
 const CIS2_METADATA_URL = 'https://ipfs.io/ipfs/Qmad1EfyC9K8J9KdJc6cf7EpzrYHdZjp2cV393Ph44KJAo'

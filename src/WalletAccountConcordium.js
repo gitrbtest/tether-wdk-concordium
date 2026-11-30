@@ -1,6 +1,8 @@
-import { DisposalError, NotImplementedError, ProviderRequiredError, WdkError } from '@tetherto/wdk-wallet'
+import { DisposalError, NotImplementedError, ProviderRequiredError, TransactionError, TransactionErrorReason, WdkError } from '@tetherto/wdk-wallet'
 import * as plt from '@concordium/web-sdk/plt'
-import WalletAccountReadOnlyConcordium, { AccountNotCreatedError, parseTokenRef, tokenDecimals } from './WalletAccountReadOnlyConcordium.js'
+import WalletAccountReadOnlyConcordium, {
+  AccountNotCreatedError, CIS2_REFUSALS, ConcordiumTransferError, ConcordiumTransferErrorReason, parseTokenRef, tokenDecimals, units
+} from './WalletAccountReadOnlyConcordium.js'
 
 /** @typedef {import('@tetherto/wdk-wallet').Transaction} Transaction */
 /** @typedef {import('@tetherto/wdk-wallet').TransactionResult} TransactionResult */
@@ -13,6 +15,7 @@ import WalletAccountReadOnlyConcordium, { AccountNotCreatedError, parseTokenRef,
 /** @typedef {import('@concordium/web-sdk').RejectReason} RejectReason */
 /** @typedef {import('@concordium/web-sdk').Transaction.Finalized} SignedTransaction */
 /** @typedef {import('@concordium/web-sdk').Transaction.JSON} SponsoredTransactionJSON */
+/** @typedef {import('./WalletAccountReadOnlyConcordium.js').TransferCheck} TransferCheck */
 
 /**
  * The options to build a sponsorable PLT transfer.
@@ -26,7 +29,7 @@ import WalletAccountReadOnlyConcordium, { AccountNotCreatedError, parseTokenRef,
  */
 
 // Kept importable from here, where they were before the read-only class existed.
-export { AccountNotCreatedError, parseTokenRef }
+export { AccountNotCreatedError, ConcordiumTransferError, ConcordiumTransferErrorReason, parseTokenRef }
 
 /**
  * The error a transaction is reported with when it was sent and finalized, but refused on chain (e.g. not enough
@@ -68,6 +71,18 @@ export class TransactionResultUnknownError extends WdkError {
     this.name = 'TransactionResultUnknownError'
     this.hash = hash
   }
+}
+
+/**
+ * Returns the error for a transfer the check found problems with: the first problem says it, all are on `reasons`.
+ *
+ * @param {TransferCheck} check - What the check found.
+ * @returns {ConcordiumTransferError} The error.
+ */
+function blockedTransfer (check) {
+  const [first, ...more] = check.reasons
+  const message = more.length ? `${first.message} (and ${more.length} more: see reasons)` : first.message
+  return new ConcordiumTransferError(message, { reason: first.reason, reasons: check.reasons })
 }
 
 /**
@@ -196,9 +211,14 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   }
 
   /** @private */
+  _requireNotDisposed () {
+    if (this._disposed) throw new DisposalError('The account has been disposed.')
+  }
+
+  /** @private */
   _signer () {
     // Every signature goes through here: a disposed account has no key derivation left.
-    if (this._disposed) throw new DisposalError('The account has been disposed.')
+    this._requireNotDisposed()
     const keyHex = Buffer.from(
       this._wallet.getAccountSigningKey(this._providerIndex, this._identityIndex, this._credNumber)
     ).toString('hex')
@@ -270,7 +290,11 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    *
    * @param {Transaction | SignedTransaction} tx - The transfer request, or a signed transaction.
    * @returns {Promise<TransactionResult>} The transaction's hash, and the fee paid, in microCCD.
-   * @throws {TransactionRejectedError} If the transaction is finalized but refused on chain (its fee was paid).
+   * @throws {AccountNotCreatedError} If the transfer is a request and this account does not exist on chain.
+   * @throws {TransactionError} With reason INSUFFICIENT_BALANCE if there is too little CCD for the amount and the fee:
+   *   found before sending (for a request), or refused on chain (then it has the `hash` and the `fee` paid).
+   * @throws {TransactionRejectedError} If the transaction is finalized but refused on chain for another reason (its fee
+   *   was paid).
    * @throws {TransactionResultUnknownError} If the transaction was sent, but its result could not be read (the
    *   error has the hash: look it up before sending again).
    * @throws {Error} If the node refuses the transaction, or cannot be asked, before it is sent (nothing is sent; e.g.
@@ -278,12 +302,31 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @throws {DisposalError} If the account has been disposed and the transfer is a request (it needs the key to sign).
    */
   async sendTransaction (tx) {
-    const client = await this._getClient()
     const isRequest = tx && typeof tx === 'object' && 'to' in tx && 'value' in tx
+    if (isRequest) {
+      this._requireNotDisposed() // before the checks, which would otherwise report something else first
+      // Enough CCD for the amount and the fee? Said before anything is sent.
+      const [balance, { fee }] = await Promise.all([this.getBalance(), this.quoteSendTransaction(tx)])
+      const needed = BigInt(tx.value) + fee
+      if (balance < needed) {
+        throw new TransactionError(`This account holds ${units(balance, 6)} CCD; the transfer needs ${units(needed, 6)} CCD ` +
+          `(${units(BigInt(tx.value), 6)} plus a fee of ${units(fee, 6)}).`, { reason: TransactionErrorReason.INSUFFICIENT_BALANCE })
+      }
+    }
+    const client = await this._getClient()
     const signed = isRequest ? await this.signTransaction(tx) : tx
 
     const hash = await client.sendTransaction(signed)
-    return this._awaitFinalized(hash)
+    try {
+      return await this._awaitFinalized(hash)
+    } catch (e) {
+      if (e instanceof TransactionRejectedError && e.rejectReason?.tag === 'AmountTooLarge') {
+        // Sent and refused: the error keeps the hash and the fee paid.
+        throw Object.assign(new TransactionError('The chain refused the transfer: this account holds too little CCD for it.',
+          { reason: TransactionErrorReason.INSUFFICIENT_BALANCE, cause: e }), { hash: e.hash, fee: e.fee })
+      }
+      throw e
+    }
   }
 
   /**
@@ -302,13 +345,17 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   }
 
   /**
-   * Transfers a token to another address: a PLT or a CIS-2 token. Waits until the transfer is finalized. For CIS-2, the
+   * Transfers a token to another address: a PLT or a CIS-2 token. Checked first, as `checkTransfer` checks it: if anything
+   * would refuse it, nothing is sent. Waits until the transfer is finalized. For CIS-2, the
    * contract's transfer is dry-run on the node first, and the energy allowed is 20 % above what the dry run used.
    *
    * @param {TransferOptions} options - The transfer's options: the token (a PLT symbol, or
    *   'cis2:<index>:<subindex>:<tokenIdHex>'), the recipient's Base58 address and the amount in the token's base units.
    * @returns {Promise<TransferResult>} The transfer's hash, and the fee paid, in microCCD.
-   * @throws {TransactionRejectedError} If the transfer is finalized but refused on chain (its fee was paid).
+   * @throws {ConcordiumTransferError} If the transfer cannot happen (nothing is sent; `reasons` lists every reason), or the
+   *   chain refused it (then it has the `hash`, the `rejectReason` and the `fee` paid).
+   * @throws {InvalidTokenError} If there is no such PLT on this network (nothing is sent).
+   * @throws {ValueError} If the recipient is not an account address (nothing is sent).
    * @throws {WdkError} If a PLT's decimals cannot be determined (nothing is sent).
    * @throws {WdkError} If the CIS-2 dry run fails (nothing is sent; the message has the contract's reason).
    * @throws {Error} If the token identifier or recipient cannot be read, or the node refuses the transfer or cannot be
@@ -318,10 +365,84 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @throws {DisposalError} If the account has been disposed (its keys are gone).
    */
   async transfer ({ token, recipient, amount }) {
+    this._requireNotDisposed() // before the checks, which would otherwise report something else first
+    const check = await this.checkTransfer({ token, recipient, amount })
+    if (!check.ok) throw blockedTransfer(check)
     const ref = parseTokenRef(token)
-    return ref.kind === 'cis2'
-      ? this._cis2Transfer(ref, recipient, BigInt(amount))
-      : this._pltTransfer(ref, recipient, BigInt(amount))
+    try {
+      return ref.kind === 'cis2'
+        ? await this._cis2Transfer(ref, recipient, BigInt(amount))
+        : await this._pltTransfer(ref, recipient, BigInt(amount))
+    } catch (e) {
+      throw await this._explainRefusal(e, { sender: await this.getAddress(), token: ref.kind === 'plt' ? ref.symbol : undefined })
+    }
+  }
+
+  // Turns a refusal into ConcordiumTransferError, in checkTransfer's reasons: the chain's (TransactionRejectedError, whose
+  // hash and fee it keeps), or the SDK's own check just before sending (nothing was sent). Anything else is returned as it
+  // is; above all TransactionResultUnknownError, whose transaction may be on chain. When the token "does not permit" it, the
+  // token's rules as they are now say why: paused, or the account the chain names on its deny list or not on its allow list.
+  /** @private */
+  async _explainRefusal (e, { sender, token }) {
+    const R = ConcordiumTransferErrorReason
+    const refused = (reason, message, account, { hash, rejectReason, fee } = {}) => {
+      const said = hash ? `The chain refused the transfer: ${message}` : message
+      return new ConcordiumTransferError(said, { reason, reasons: [{ reason, message, ...(account ? { account } : {}) }], hash, rejectReason, fee, cause: e })
+    }
+    /** Why the token does not permit it, from its rules now; null if they do not say. */
+    const whyNotPermitted = async (tokenName, named) => {
+      try {
+        if ((await this.getTokenRules(tokenName)).paused) return [R.TOKEN_PAUSED, `${tokenName} is paused.`, undefined]
+        if (!named) return null
+        const party = named === sender ? 'SENDER' : 'RECIPIENT'
+        const who = party === 'SENDER' ? 'The sending account' : 'The recipient'
+        const standing = await this.getTokenAccountStatus(tokenName, named)
+        if (standing.onDenyList === true) return [R[`${party}_ON_DENY_LIST`], `${who} is on ${tokenName}'s deny list.`, named]
+        if (standing.onAllowList === false) return [R[`${party}_NOT_ON_ALLOW_LIST`], `${who} is not on ${tokenName}'s allow list.`, named]
+      } catch { /* the rules could not be read: say what the chain said */ }
+      return null
+    }
+
+    // The SDK's own check just before sending (plt.Token.transfer validates): nothing was sent.
+    if (e instanceof plt.Token.PausedError) return refused(R.TOKEN_PAUSED, `${e.tokenId} is paused: no transfers are possible until its issuer resumes it.`)
+    if (e instanceof plt.Token.InsufficientFundsError) return refused(R.INSUFFICIENT_TOKEN_BALANCE, 'This account holds too little of the token.', sender)
+    if (e instanceof plt.Token.NotAllowedError) {
+      const named = e.receiver?.address ?? String(e.receiver)
+      const why = token ? await whyNotPermitted(token, named) : null
+      return why ? refused(...why) : refused(R.OPERATION_NOT_PERMITTED, e.message, named)
+    }
+
+    if (!(e instanceof TransactionRejectedError)) return e
+    const chain = { hash: e.hash, rejectReason: e.rejectReason, fee: e.fee }
+    const rr = e.rejectReason
+    if (rr?.tag === 'TokenUpdateTransactionFailed') {
+      const tokenName = rr.contents?.tokenId?.value ?? String(rr.contents?.tokenId ?? '')
+      let decoded
+      try { decoded = plt.parseTokenModuleRejectReason(rr.contents) } catch { decoded = rr.contents }
+      const named = decoded?.details?.address ? String(decoded.details.address.address ?? decoded.details.address) : undefined
+      switch (decoded?.type) {
+        case 'tokenBalanceInsufficient':
+          return refused(R.INSUFFICIENT_TOKEN_BALANCE, `the sending account holds too little ${tokenName}.`, sender, chain)
+        case 'addressNotFound':
+          return named === sender
+            ? refused(R.SENDER_NOT_FOUND, 'the sending account is not on chain.', named, chain)
+            : refused(R.RECIPIENT_NOT_FOUND, 'there is no account at the recipient\'s address.', named, chain)
+        case 'operationNotPermitted': {
+          const why = await whyNotPermitted(tokenName, named)
+          if (why) return refused(why[0], why[1].replace(/^./, (c) => c.toLowerCase()), why[2], chain)
+          return refused(R.OPERATION_NOT_PERMITTED, `${tokenName} does not permit it${named ? ` for ${named}` : ''}` +
+            `${decoded.details?.reason ? ` ("${decoded.details.reason}")` : ''}.`, named, chain)
+        }
+        default:
+          return refused(R.REJECTED, `${tokenName} refused it (${decoded?.type ?? 'unknown'}).`, undefined, chain)
+      }
+    }
+    if (rr?.tag === 'RejectedReceive') {
+      const why = CIS2_REFUSALS[Number(rr.rejectReason)] ?? `code ${rr.rejectReason}`
+      return refused(R.CONTRACT_REFUSED, `the token's contract refused it: ${why}.`, undefined, chain)
+    }
+    if (rr?.tag === 'AmountTooLarge') return refused(R.INSUFFICIENT_BALANCE, 'the paying account holds too little CCD.', undefined, chain)
+    return refused(R.REJECTED, `it was rejected (${rr?.tag ?? 'unknown reason'}).`, undefined, chain)
   }
 
   /** @private */
@@ -393,14 +514,20 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    * @param {BuildSponsorableTransferOptions} options - The transfer, and who sponsors it.
    * @returns {Promise<SponsoredTransactionJSON>} The unsigned transaction, as JSON to pass between the signers.
    * @throws {NotImplementedError} If the token is a CIS-2 token (sponsored transfers support PLTs only).
+   * @throws {ConcordiumTransferError} If the transfer cannot happen (`reasons` lists every reason).
+   * @throws {InvalidTokenError} If there is no such PLT on this network.
+   * @throws {ValueError} If the recipient or sponsor is not an account address.
    * @throws {WdkError} If the PLT's decimals cannot be determined.
-   * @throws {Error} If the recipient or sponsor is not a Base58 account address, or the node cannot be asked.
+   * @throws {Error} If the node cannot be asked.
    */
   async buildSponsorableTransfer ({ token, recipient, amount, sponsorAddress }) {
     const ref = parseTokenRef(token)
     if (ref.kind !== 'plt') {
       throw new NotImplementedError('Sponsored transfers currently target PLT tokens (the stablecoin case).')
     }
+    // Checked first, with the sponsor as the payer of the fee: nothing is built for a transfer that cannot happen.
+    const check = await this.checkTransfer({ token, recipient, amount, sponsorAddress })
+    if (!check.ok) throw blockedTransfer(check)
     const s = this._sdk
     const client = await this._getClient()
     const tok = await plt.Token.fromId(client, plt.TokenId.fromString(ref.symbol))
@@ -472,7 +599,8 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
    *
    * @param {SponsoredTransactionJSON} fullySignedJson - The transaction, signed by the sender and the sponsor.
    * @returns {Promise<TransactionResult>} The transaction's hash, and the fee, in microCCD.
-   * @throws {TransactionRejectedError} If the transaction is finalized but refused on chain (the sponsor paid the fee).
+   * @throws {ConcordiumTransferError} If the chain refused it (the sponsor paid the fee): it has the `hash`, the
+   *   `rejectReason` and the `fee` the chain reports.
    * @throws {TransactionResultUnknownError} If the transaction was sent, but its result could not be read (the
    *   error has the hash: look it up before sending again).
    * @throws {Error} If the node refuses the transaction, or cannot be asked, before it is sent (nothing is sent; e.g.
@@ -481,9 +609,15 @@ export default class WalletAccountConcordium extends WalletAccountReadOnlyConcor
   async submitSponsored (fullySignedJson) {
     const s = this._sdk
     const client = await this._getClient()
-    const finalized = s.Transaction.finalize(s.Transaction.signableFromJSON(fullySignedJson))
+    const signable = s.Transaction.signableFromJSON(fullySignedJson)
+    const finalized = s.Transaction.finalize(signable)
     const hash = await client.sendTransaction(finalized)
-    return this._awaitFinalized(hash)
+    try {
+      return await this._awaitFinalized(hash)
+    } catch (e) {
+      // The chain refused it: say why, in checkTransfer's reasons (the sender is the transaction's, not necessarily us).
+      throw await this._explainRefusal(e, { sender: String(signable.header.sender.address ?? signable.header.sender) })
+    }
   }
 
   /** @private */

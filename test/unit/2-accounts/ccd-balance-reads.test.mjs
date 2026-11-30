@@ -5,10 +5,10 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AccountNotCreatedError } from '../../src/WalletAccountConcordium.js'
-import { Cis2MetadataError } from '../../index.js'
+import { AccountNotCreatedError } from '../../../src/WalletAccountConcordium.js'
+import { Cis2MetadataError } from '../../../index.js'
 import { WdkError } from '@tetherto/wdk-wallet'
-import { makeManager, CONFIG, KNOWN_ADDRESS, fakeClient } from '../helpers.mjs'
+import { makeManager, CONFIG, KNOWN_ADDRESS, fakeClient } from '../../helpers.mjs'
 
 /** A real account (offline-derived) with its client dependency replaced by a fake. */
 async function accountWithFakeClient (client) {

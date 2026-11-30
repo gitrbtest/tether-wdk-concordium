@@ -1,7 +1,7 @@
 /** Explicit account paths and deterministic offline key derivation. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { makeManager } from '../helpers.mjs'
+import { makeManager } from '../../helpers.mjs'
 
 test('getAccount is unsupported for default, numeric, and named accounts', async () => {
   const manager = makeManager()

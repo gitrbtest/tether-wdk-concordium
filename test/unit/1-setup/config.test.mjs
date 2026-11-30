@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 import WalletManagerConcordium, {
   CONCORDIUM_MAINNET_CONFIG,
   CONCORDIUM_TESTNET_CONFIG
-} from '../../index.js'
+} from '../../../index.js'
 import * as sdk from '@concordium/web-sdk'
-import { TEST_SEED, makeManager } from '../helpers.mjs'
+import { TEST_SEED, makeManager } from '../../helpers.mjs'
 
 const custom = { useMainnetKeyDerivation: false, grpcUrl: 'http://localhost:20000' }
 

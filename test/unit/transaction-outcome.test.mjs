@@ -2,10 +2,12 @@
  * What sendTransaction reports at each step after signing (Tether's rule M4: never lose a transaction). Every send
  * path (CCD, PLT, CIS-2, sponsored) ends in the same wait for finalization, tested here through sendTransaction.
  *
+ *   check ─── too little CCD ────────► TransactionError           (nothing sent, so no hash)
  *   submit ──┬─ node refuses ─────────► the node's error            (nothing sent, so no hash)
  *            └─ accepted: hash ─► wait ─┬─ node fails / timeout ─► TransactionResultUnknownError (hash, cause)
  *                                       ├─ no outcome ───────────► TransactionResultUnknownError (hash)
- *                                       ├─ refused on chain ─────► TransactionRejectedError (hash, reason, fee)
+ *                                       ├─ refused on chain ─────► TransactionRejectedError (hash, reason, fee), or, for
+ *                                       │                          too little CCD, TransactionError (hash, fee)
  *                                       └─ success ─┬─ fee read ─► { hash, fee }
  *                                                   └─ no fee ───► TransactionResultUnknownError (hash)
  *
@@ -15,18 +17,23 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as sdk from '@concordium/web-sdk'
+import { TransactionError } from '@tetherto/wdk-wallet'
 import { TransactionRejectedError, TransactionResultUnknownError } from '../../index.js'
 import { makeManager, ACCOUNT_PATH } from '../helpers.mjs'
+import { tokenChain } from '../token-chain.mjs'
 
 const HASH = '2da89db8f88da3d356f99a75ded52dc2bb550ccee7e147c269cb2415590d41ed'
 const RECIPIENT = '4kJZHvmLwMJjPp58ie7ZZirRkSZL1WLfcKbcrCdBAzweSj9fTU'
 
 /** An account whose node takes the transaction with `submit` and then answers the wait with `wait`. */
-async function accountWithNode ({ submit, wait }) {
+async function accountWithNode ({ submit, wait, ccd = 10n ** 16n }) {
   const manager = makeManager()
   const account = await manager.getAccountByPath(ACCOUNT_PATH)
   const sent = []
+  const fees = tokenChain() // the recorded fee rates, for the check before sending
   account._getClient = async () => ({
+    getAccountInfo: async () => ({ accountAmount: sdk.CcdAmount.fromMicroCcd(ccd) }),
+    getBlockChainParameters: () => fees.getBlockChainParameters(),
     getNextAccountNonce: async () => ({ nonce: sdk.SequenceNumber.create(3n), allFinal: true }),
     sendTransaction: async (signed) => { sent.push(signed); return submit() },
     waitForTransactionFinalization: async () => wait()
@@ -64,16 +71,44 @@ test('a transfer that succeeds on chain returns its hash and the fee paid', asyn
 })
 
 test('a transfer refused on chain throws TransactionRejectedError, with the hash, the reason and the fee paid', async () => {
-  const rejectReason = { tag: sdk.RejectReasonTag.AmountTooLarge }
+  const rejectReason = { tag: sdk.RejectReasonTag.SerializationFailure }
   const { account, dispose } = await outcome(finalized(sdk.TransactionKindString.Failed, { rejectReason })).account
   try {
-    await assertRejects(account.sendTransaction({ to: RECIPIENT, value: 10n ** 15n }), TransactionRejectedError, {
+    await assertRejects(account.sendTransaction({ to: RECIPIENT, value: 1500n }), TransactionRejectedError, {
       name: 'TransactionRejectedError',
       hash: HASH,
-      rejectReason: { tag: sdk.RejectReasonTag.AmountTooLarge },
+      rejectReason: { tag: sdk.RejectReasonTag.SerializationFailure },
       fee: 1234n,
-      message: `Transaction ${HASH} finalized but was rejected (AmountTooLarge).`
+      message: `Transaction ${HASH} finalized but was rejected (SerializationFailure).`
     })
+  } finally {
+    dispose()
+  }
+})
+
+test('a transfer the chain refuses for too little CCD is a TransactionError that keeps the hash and the fee paid', async () => {
+  const rejectReason = { tag: sdk.RejectReasonTag.AmountTooLarge }
+  const { account, sent, dispose } = await outcome(finalized(sdk.TransactionKindString.Failed, { rejectReason })).account
+  try {
+    await assertRejects(account.sendTransaction({ to: RECIPIENT, value: 1500n }), TransactionError, {
+      reason: 'INSUFFICIENT_BALANCE',
+      hash: HASH,
+      fee: 1234n,
+      message: 'The chain refused the transfer: this account holds too little CCD for it.'
+    })
+    assert.equal(sent.length, 1)
+  } finally {
+    dispose()
+  }
+})
+
+test('too little CCD for the amount and the fee is said before anything is sent', async () => {
+  const { account, sent, dispose } = await accountWithNode({ submit: accepted, wait: async () => ({}), ccd: 1000n })
+  try {
+    await assertRejects(account.sendTransaction({ to: RECIPIENT, value: 1500n }), TransactionError, {
+      reason: 'INSUFFICIENT_BALANCE', hash: undefined
+    })
+    assert.equal(sent.length, 0)
   } finally {
     dispose()
   }

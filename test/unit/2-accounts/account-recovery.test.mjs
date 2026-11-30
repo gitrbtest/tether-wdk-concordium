@@ -2,8 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as sdk from '@concordium/web-sdk'
-import WalletManagerConcordium, { WalletAccountConcordium } from '../../index.js'
-import { TEST_SEED, KNOWN_ADDRESS } from '../helpers.mjs'
+import WalletManagerConcordium, { WalletAccountConcordium } from '../../../index.js'
+import { TEST_SEED, KNOWN_ADDRESS } from '../../helpers.mjs'
 
 const options = { providerIndex: 2, identityIndex: 7 }
 const notFound = () => new sdk.RpcError('Account not found', 'NOT_FOUND')

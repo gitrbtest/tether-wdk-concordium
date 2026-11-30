@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import * as plt from '@concordium/web-sdk/plt'
 import { WdkError, ValueError, ProviderRequiredError } from '@tetherto/wdk-wallet'
 import WalletManagerConcordium, {
-  WalletAccountConcordium, AccountNotCreatedError, TransactionRejectedError, CONCORDIUM_TESTNET_CONFIG
+  WalletAccountConcordium, AccountNotCreatedError, ConcordiumTransferError, TransactionRejectedError, CONCORDIUM_TESTNET_CONFIG
 } from '../../index.js'
 import { makeManager, ACCOUNT_PATH, TEST_SEED, KNOWN_ADDRESS } from '../helpers.mjs'
 
@@ -128,23 +128,33 @@ test('a PLT quote without the token\'s decimals is a WdkError', () => assertErro
 
 test('a PLT transfer without the token\'s decimals is a WdkError', () => assertError(
   () => withAccount(tokenWithoutDecimals, (a) => a.transfer({ token: 'TN', recipient: RECIPIENT, amount: 1n })),
-  WdkError, 'transfer: could not determine PLT decimals. token.info keys = [id, state]'))
+  WdkError, 'checkTransfer: could not determine PLT decimals.'))
 
 test('a sponsorable PLT transfer without the token\'s decimals is a WdkError', () => assertError(
   () => withAccount(tokenWithoutDecimals, (a) => a.buildSponsorableTransfer({
     token: 'TN', recipient: RECIPIENT, amount: 1n, sponsorAddress: RECIPIENT
   })),
-  WdkError, 'buildSponsorableTransfer: could not determine PLT decimals.'))
+  WdkError, 'checkTransfer: could not determine PLT decimals.'))
 
-/** A CIS-2 contract whose dry run of the transfer fails with this reason. */
+/** A CIS-2 contract whose dry run of the transfer fails with this reason; both accounts exist and hold the token. */
 const failingContract = (account) => {
-  account._getClient = async () => ({})
-  account._cis2Contract = async () => ({ dryRun: { transfer: async () => ({ tag: 'failure', reason: { tag: 'RejectedReceive' } }) } })
+  account._getClient = async () => ({ getAccountInfo: async () => ({}) })
+  account._cis2Contract = async () => ({
+    balanceOf: async () => 100n,
+    dryRun: { transfer: async () => ({ tag: 'failure', reason: { tag: 'RejectedReceive' } }) }
+  })
 }
 
-test('a CIS-2 transfer whose dry run fails is a WdkError', () => assertError(
-  () => withAccount(failingContract, (a) => a.transfer({ token: 'cis2:12754:0:01', recipient: RECIPIENT, amount: 1n })),
-  WdkError, 'CIS-2 transfer dry-run failed: RejectedReceive'))
+test('a CIS-2 transfer whose dry run fails is a ConcordiumTransferError (a WdkError), from the check before sending', async () => {
+  let thrown
+  await withAccount(failingContract, (a) => a.transfer({ token: 'cis2:12754:0:01', recipient: RECIPIENT, amount: 1n }))
+    .catch((e) => { thrown = e })
+  assert.equal(thrown?.constructor, ConcordiumTransferError)
+  assert.ok(thrown instanceof WdkError)
+  assert.equal(thrown.reason, 'CONTRACT_REFUSED')
+  assert.equal(thrown.message, 'The token\'s contract would refuse this transfer: RejectedReceive.')
+  assert.equal(thrown.hash, null)
+})
 
 test('a CIS-2 quote whose dry run fails is a WdkError', () => assertError(
   () => withAccount(failingContract, (a) => a.quoteTransfer({ token: 'cis2:12754:0:01', recipient: RECIPIENT, amount: 1n })),

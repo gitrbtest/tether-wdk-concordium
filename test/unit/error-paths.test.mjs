@@ -59,7 +59,7 @@ test('a PLT transfer is refused, and nothing is sent, when the token\'s decimals
     const node = nodeWithTokenWithoutDecimals()
     account._getClient = async () => node.client
     await assert.rejects(account.transfer({ token: 'TN', recipient: RECIPIENT, amount: 1n }),
-      /transfer: could not determine PLT decimals/)
+      /^WdkError: checkTransfer: could not determine PLT decimals\.$/)
     assert.equal(node.sent.length, 0)
   } finally {
     manager.dispose()
@@ -68,6 +68,7 @@ test('a PLT transfer is refused, and nothing is sent, when the token\'s decimals
 
 /** A CIS-2 contract whose dry run of the transfer fails with this reason; it has nothing to send with. */
 const failingContract = (reasonTag) => async () => ({
+  balanceOf: async () => 100n,
   dryRun: { transfer: async () => ({ tag: 'failure', reason: { tag: reasonTag } }) }
 })
 
@@ -75,9 +76,10 @@ test('a CIS-2 transfer whose dry run fails is refused with the contract\'s reaso
   const manager = makeManager()
   try {
     const account = await manager.getAccountByPath(ACCOUNT_PATH)
+    account._getClient = async () => ({ getAccountInfo: async () => ({}) })
     account._cis2Contract = failingContract('RejectedReceive')
     await assert.rejects(account.transfer({ token: 'cis2:12754:0:01', recipient: RECIPIENT, amount: 1n }),
-      /CIS-2 transfer dry-run failed: RejectedReceive/)
+      /The token's contract would refuse this transfer: RejectedReceive\./)
   } finally {
     manager.dispose()
   }

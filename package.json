@@ -30,9 +30,10 @@
     "test:onboard:create": "node test/onboard.mjs create",
     "example:token": "node examples/example-token.mjs",
     "example:sponsored": "node examples/example-sponsored.mjs",
-    "test": "node --test test/unit/*.test.mjs",
-    "test:integration": "node --test --test-concurrency=1 test/integration/*.test.mjs",
-    "test:all": "node --test --test-concurrency=1 test/unit/*.test.mjs test/integration/*.test.mjs",
+    "example:regulated-token": "node examples/example-regulated-token.mjs",
+    "test": "node scripts/run-tests.mjs test/unit",
+    "test:integration": "node scripts/run-tests.mjs test/integration",
+    "test:all": "node scripts/run-tests.mjs test/unit test/integration",
     "test:bare": "node node_modules/bare-runtime/bin/bare test/bare/bare-runtime.test.mjs",
     "lint": "standard",
     "lint:fix": "standard --fix"

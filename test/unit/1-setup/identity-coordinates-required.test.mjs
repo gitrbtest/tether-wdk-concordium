@@ -1,8 +1,8 @@
 /** Recovery and internal onboarding require explicit identity coordinates before service calls. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import ConcordiumOnboarding from '../helpers/ConcordiumOnboarding.js'
-import { CONFIG, makeManager } from '../helpers.mjs'
+import ConcordiumOnboarding from '../../helpers/ConcordiumOnboarding.js'
+import { CONFIG, makeManager } from '../../helpers.mjs'
 
 test('recovery and internal onboarding reject missing or invalid coordinates without service calls', async () => {
   const manager = makeManager()
