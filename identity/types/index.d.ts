@@ -127,10 +127,11 @@ export class AccountCreationError extends IdentityError {
    * unknown-attribute: an attribute to reveal is not one the identity holds (`detail` names it).
    * rejected: the node refused the credential, or it was finalized without creating the account (`detail` says).
    * expired: the credential was not included on chain before its expiry time.
-   * timeout: the wait ended before the account was final; it may still be created (call createAccount again).
+   * timeout: the wait ended before the account was final; it may still be created (call createAccount again with the
+   *   same index; without one, a new call could create another account: look for `address` with findAccounts first).
    * cancelled: the wait was cancelled; if the credential was already sent, the account may still be created.
    * outcome-unknown: the credential was sent, or sending it failed without the node refusing it, and then the node
-   *   could not be asked or answered unexpectedly; the account may still be created (call createAccount again).
+   *   could not be asked or answered unexpectedly; the account may still be created (as for timeout).
    * node: the Concordium node could not be asked before anything was sent (`detail` has what it said).
    */
   concordiumReason: 'identity-expired' | 'max-accounts' | 'unknown-attribute'

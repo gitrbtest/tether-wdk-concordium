@@ -616,7 +616,8 @@ try {
 | | `max-accounts`, `unknown-attribute` | a wrong account number or detail name in the call: fix it (nothing was sent) |
 | | `expired` | the account was not created in time: try again |
 | | `rejected` | the chain refused the account: show its message; trying again does not help if the identity is not genuine |
-| | `timeout`, `cancelled`, `node` | not known yet: call `createAccount` again; it returns the account if it was created |
+| | `timeout`, `cancelled`, `outcome-unknown` | not known yet: call `createAccount` again with the same `index`; it returns the account if it was created. If no `index` was given, first look for the error's `address` with `findAccounts` |
+| | `node` | the node could not be asked, and nothing was sent: try again |
 | `IdentityRecoveryError` | `provider-error`, `network`, `node` | a provider or the node could not be asked: try again later |
 | | `not-yours`, `not-genuine` | the provider returned an identity that is not this seed phrase's, or not genuine: report it |
 | | `cancelled` | stopped by your wallet |
