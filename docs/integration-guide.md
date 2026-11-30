@@ -628,7 +628,9 @@ try {
 | | `account-only`, `identity-only` | answer from an account (`credNumber`), or from the identity (without it), as the question allows |
 | | `anchor-not-found` | a question not recorded on chain yet: try again in a few seconds |
 | | `anchor-mismatch` | the question was changed after it was recorded: do not answer |
-| | `node`, `anchor-failed` | the node could not be asked, or (on the website) recording the question failed: try again |
+| | `node` | the node could not be asked (on the website: nothing was sent): try again |
+| | `anchor-failed` | on the website: the question was not recorded (the node refused it, or it failed on chain; `detail` says): fund the paying account or fix the keys, then ask again |
+| | `outcome-unknown` | on the website: the question may be on chain: look up its `transactionHash` (`getBlockItemStatus`) before asking again |
 
 **Wallet package**
 
